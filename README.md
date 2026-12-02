@@ -200,6 +200,7 @@ organization's approved private security-reporting channel.
 * `upgrade-tests-ta-versions` - list of TA versions (format `X.X.X`) used as starting points for upgrade tests; e.g. `['7.6.0', '7.7.0']`
 * `wfe-run-on-splunk-latest` - when `true` forces WFE tests to run only on the latest Splunk version; when `false` runs on all supported Splunk versions required for release; default `false`
 * `python-version` - Python version used to build the package and run the package-version unit-test job, default `3.9`
+* `wfe-python313-only` - when `true`, WFE runs on Splunk 10.2 or later and omits legacy Python 3.9 server variants. Use this for add-ons that declare `python.required = 3.13` in their extension points. Defaults to `false`.
 * `test-python-version` - Python version used for pre-commit, WFE test tooling, and test dependencies, default `3.13`
 * `spl2-generate` - when `true` enables SPL2 generation, default `false`
 * `gs-image-version` - TA Validator Docker image tag in ECR, default `1.6.0`

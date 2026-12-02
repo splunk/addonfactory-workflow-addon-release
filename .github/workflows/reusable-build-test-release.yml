@@ -62,6 +62,11 @@ on:
         description: "Python version to use for package build"
         type: string
         default: "3.9"
+      wfe-python313-only:
+        required: false
+        description: "Use Splunk 10.2 and later without legacy Python 3.9 variants in WFE test matrices"
+        type: boolean
+        default: false
       test-python-version:
         required: false
         description: "Python version to use for pre-commit, WFE test tooling, and test dependencies"
@@ -487,6 +492,9 @@ jobs:
       - id: determine_splunk
         env:
           wfe_run_on_splunk_latest: ${{ inputs.wfe-run-on-splunk-latest }}
+          WFE_PYTHON313_ONLY: ${{ inputs.wfe-python313-only }}
+          LATEST_SPLUNK: ${{ steps.matrix.outputs.latestSplunk }}
+          SUPPORTED_SPLUNK: ${{ steps.matrix.outputs.supportedSplunk }}
         run: |
           if [[ "${{ github.event_name }}" == "schedule" ]]; then
             wfe_run_on_splunk_latest="true"
@@ -501,7 +509,17 @@ jobs:
               wfe_run_on_splunk_latest="true"
             fi
           fi
-          if [[ "$wfe_run_on_splunk_latest" == "true" ]]; then
+          if [[ "$WFE_PYTHON313_ONLY" == "true" ]]; then
+            candidates="$SUPPORTED_SPLUNK"
+            if [[ "$wfe_run_on_splunk_latest" == "true" ]]; then
+              candidates="$LATEST_SPLUNK"
+            fi
+            compatible_splunk=$(jq -ce '
+              [.[] | select((.version | split(".")[:2] | map(tonumber)) >= [10, 2])]
+              | select(length > 0)
+            ' <<< "$candidates")
+            printf '%s\n' "matrixSplunk=$compatible_splunk" "matrixSplunkModinput=$compatible_splunk" >> "$GITHUB_OUTPUT"
+          elif [[ "$wfe_run_on_splunk_latest" == "true" ]]; then
             echo "matrixSplunk=${{ toJson(steps.matrix.outputs.latestSplunk) }}" >> "$GITHUB_OUTPUT"
             echo "matrixSplunkModinput=${{ toJson(steps.matrix.outputs.latestSplunk) }}" >> "$GITHUB_OUTPUT"
           else
