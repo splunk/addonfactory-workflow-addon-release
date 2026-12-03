@@ -107,6 +107,14 @@ def release_pr(repository, branch, token):
     return found[0] if found else None
 
 
+def merged_release_pr(repository, branch, token):
+    owner = repository.split("/", 1)[0]
+    query = quote(f"state=closed&head={owner}:{branch}", safe="=&:")
+    found = api("GET", f"repos/{repository}/pulls?{query}&per_page=100", token)
+    merged = [pull for pull in found if pull.get("merged_at")]
+    return max(merged, key=lambda pull: pull.get("merged_at", ""), default=None)
+
+
 def ensure_branch(repository, branch, token):
     ref_path = f"repos/{repository}/git/ref/heads/{quote(branch, safe='/')}"
     try:
@@ -145,6 +153,21 @@ def write_report(repository, branch, report, destination, token):
     return api("PUT", f"repos/{repository}/contents/{encoded_path}", token, payload)
 
 
+def report_matches_ref(repository, ref, report, destination, token):
+    encoded_path = quote(destination, safe="/")
+    query = quote(f"ref={ref}", safe="=&/:.-")
+    try:
+        current = api("GET", f"repos/{repository}/contents/{encoded_path}?{query}", token)
+    except PublishError as error:
+        if "HTTP 404" in str(error):
+            return False
+        raise
+    content = current.get("content")
+    if not content:
+        return False
+    return base64.b64decode(content.encode("ascii")) == report.read_bytes()
+
+
 def pr_body(result, run_url, artifact_url):
     baseline = result.get("baseline", {})
     candidate = result.get("candidate", {})
@@ -165,19 +188,32 @@ def pr_body(result, run_url, artifact_url):
     ])
 
 
-def create_or_update_pr(repository, version, report, result, reviewers, token):
+def create_or_update_pr(repository, version, report, result, ticket, reviewers, token):
     branch = f"rfct/cim-docs/v{version}"
     destination = f"docs/CIMChanges/{version}/index.md"
     artifact_url = f"https://github.com/{repository}/actions/runs/{os.environ['RFCT_RUN_ID']}#artifacts"
-    title = f"docs(CIM): update CIM changes for {result.get('app_code_name', repository)} {version}"
     pull = release_pr(repository, branch, token)
+    if not pull and report_matches_ref(repository, "main", report, destination, token):
+        merged = merged_release_pr(repository, branch, token)
+        pull_url = merged.get("html_url", "") if merged else ""
+        report_url = f"https://github.com/{repository}/blob/main/{destination}"
+        print("Generated CIM report is already merged; treating this run as a successful no-op")
+        return pull_url, report_url
+
     ensure_branch(repository, branch, token)
     write_report(repository, branch, report, destination, token)
     body = pr_body(result, os.environ["RFCT_RUN_URL"], artifact_url)
     if pull:
         number = pull["number"]
+        existing_title = pull.get("title", "").strip()
+        default_title = f"docs(CIM): update CIM changes for {result.get('app_code_name', repository)} {version}"
+        if TICKET_RE.search(existing_title):
+            title = existing_title
+        else:
+            title = f"{existing_title or default_title} [{ticket}]"
         api("PATCH", f"repos/{repository}/pulls/{number}", token, {"title": title, "body": body})
     else:
+        title = f"docs(CIM): update CIM changes for {result.get('app_code_name', repository)} {version} [{ticket}]"
         pull = api("POST", f"repos/{repository}/pulls", token,
                    {"title": title, "head": branch, "base": "main", "body": body})
         number = pull["number"]
@@ -188,7 +224,8 @@ def create_or_update_pr(repository, version, report, result, reviewers, token):
     except PublishError as error:
         error.pull_request_url = pull_url
         raise
-    return pull_url
+    report_url = f"https://github.com/{repository}/blob/{branch}/{destination}"
+    return pull_url, report_url
 
 
 def jira_comment(issue, status, run_url, pr_url, report_url, report_location, artifact_url, error_message=""):
@@ -244,11 +281,15 @@ def main():
     publish_docs = os.environ.get("RFCT_PUBLISH_DOCS", "false").lower() == "true"
     try:
         if publish_status == "success" and publish_docs:
+            if not tickets:
+                raise PublishError("Cannot publish CIM documentation without an ADDON ticket in the triggering event")
             reviewers = reviewers_from_config(os.environ["RFCT_REVIEWERS"])
-            pr_url = create_or_update_pr(repository, version, report, result, reviewers, token)
-            report_url = f"https://github.com/{repository}/blob/rfct/cim-docs/v{version}/docs/CIMChanges/{version}/index.md"
-            report_location = f"docs/CIMChanges/{version}/index.md on branch rfct/cim-docs/v{version}"
-            print(f"Updated CIM documentation PR: {pr_url}")
+            pr_url, report_url = create_or_update_pr(repository, version, report, result, tickets[0], reviewers, token)
+            report_location = f"docs/CIMChanges/{version}/index.md"
+            if pr_url:
+                print(f"Updated CIM documentation PR: {pr_url}")
+            else:
+                print(f"Generated CIM report is already published: {report_url}")
         elif publish_status == "success":
             report_url = artifact_url
             report_location = f"cluster/docs/CIMChanges/{version}/index.md in the RFCT evidence artifact"
