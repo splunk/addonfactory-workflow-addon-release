@@ -1225,3 +1225,8 @@ then research the remaining gaps and generate final credits. The TA release
 directory owns its editable resolutions file. Settings and synthetic examples
 are linked there.
 These local commands do not add a workflow or publish credits.
+
+For implementation history, the agreed CI scope and remaining limitations,
+see the [engineering handoff](docs/fossa-credits-handoff.md).
+The [cleanup assessment](docs/fossa-credits-cleanup-assessment.md) identifies
+maintained source, consuming-TA evidence and historical work to archive.
