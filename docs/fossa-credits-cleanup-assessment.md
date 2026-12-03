@@ -1,6 +1,6 @@
 # FOSSA credits cleanup assessment
 
-Assessed 3 December 2026 against shared-tooling PR #557 at `710082284dfd559e74e5c33055a16b8654337100` and the saved AWS credits branches. This is a cleanup proposal. It does not authorize deleting unique local changes or alter a report's inclusion, license or notice decisions.
+Assessed 3 December 2026 against shared-tooling PR #557 at `710082284dfd559e74e5c33055a16b8654337100` and the saved AWS credits branches. The user authorized this cleanup on 3 December 2026. Completed file consolidation is recorded below; it does not alter report inclusion, license or notice decisions.
 
 The intended maintained result is one reusable implementation, one current runbook and developer skill, and one self-contained evidence set per TA release. Old working directories, generated previews and design drafts should not compete with those sources of truth.
 
@@ -14,7 +14,7 @@ The intended maintained result is one reusable implementation, one current runbo
 
 ## Reusable workflow repository
 
-The live PR currently has 40 changed paths. The documentation commit accompanying this assessment extends that branch's implementation; it does not import the old dirty worktree.
+The live PR currently has 40 changed paths. The handoff and cleanup commits extend that branch's implementation without importing the old dirty worktree.
 
 | Files / area | Recommendation | Reason and prerequisite |
 |---|---|---|
@@ -88,4 +88,20 @@ Unrelated dirty work exists in both primary checkouts: reusable-workflow migrati
 5. Remove reproducible caches and extracted copies after checking the durable archive. Prune only confirmed missing worktree registrations.
 6. Treat CSV deprecation, removal of root compatibility configuration, optional artifact-check simplification, and future CI inputs as separate compatibility changes.
 
-No historical checkout, branch, report, cache or source file was deleted during this assessment. The accompanying commit changes documentation only.
+## Applied cleanup
+
+- Removed the three superseded execution plan/specification files listed above
+  after reference review. Their complete contents remain in the parent Git
+  history; the runbook, skill and tests retain the operating contracts.
+- Generalized the future-work document and retained its unresolved topics.
+- Consolidated both active AWS credits branches around the release-local
+  configuration, canonical public report and current review queue. Historical
+  records remain accessible at their pre-cleanup commits; active scope and
+  attribution evidence remain in each release directory.
+- Preserved local research and staged/unstaged/untracked worktree states in a
+  private transfer archive before retiring obsolete local material.
+
+The CSV route, optional artifact checker, pinned cache/reference data and tests
+remain supported. No license, notice, membership or release-output content was
+changed by this cleanup. Remote heads and validation results are recorded in
+the cleanup completion receipt.

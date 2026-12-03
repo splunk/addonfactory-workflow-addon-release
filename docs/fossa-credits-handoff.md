@@ -25,7 +25,7 @@ Confusing those questions caused much of the rework. The final CI task deliberat
 
 | Workstream | Delivered work | Current status / entry point |
 |---|---|---|
-| Reusable local credits tooling | Legacy CSV processor; JSON fetch/draft, deterministic prefill, review queue, final generation, public-field validation, optional package-presence checks; examples, runbooks and tests | [PR #557](https://github.com/splunk/addonfactory-workflow-addon-release/pull/557), open draft, head `710082284dfd559e74e5c33055a16b8654337100`, targeting `develop` |
+| Reusable local credits tooling | Legacy CSV processor; JSON fetch/draft, deterministic prefill, review queue, final generation, public-field validation, optional package-presence checks; examples, runbooks and tests | [PR #557](https://github.com/splunk/addonfactory-workflow-addon-release/pull/557), open draft, targeting `develop`; runtime baseline `710082284dfd559e74e5c33055a16b8654337100`, followed by documentation cleanup |
 | Developer resolution workflow | `resolve-fossa-credits` skill, evidence and configuration contracts, pristine-cache lookup/refresh helpers | Included in the same tooling commit; generic workflow, with TA decisions kept in the TA repository |
 | AWS 8.2.2 pilot | Original CSV work, JSON transition, early resolution configuration and generated credits | Historical working baseline; later work focused on 8.1.2 and 8.2.1. Do not use the early 8.2.2 output as the latest acceptance result |
 | AWS 8.1.2 | Corrected source scan, reviewed configuration, report, queue, diagnostics, hashes and reproduction records | Remote `8.1.2-license-credits` at `286b596d3a71f991f210a165178692fcc086afce`; **five findings remain** |
@@ -304,3 +304,13 @@ Offline regeneration requires no FOSSA credential. New attribution retrieval use
 An older `codex/fossa-credits-focused` local checkout was inspected during handoff: its HEAD was `43c8dde`, with modified/untracked files, including newer-looking helpers. It was not the clean remote `7100822` source. Preserve unique local work before retiring such a checkout. Several AWS worktrees were also older than their saved remote report commits. The cleanup assessment records the preservation boundaries.
 
 The main sources are the pinned [tooling runbook](https://github.com/splunk/addonfactory-workflow-addon-release/blob/710082284dfd559e74e5c33055a16b8654337100/runbooks/fossa-credits-json.md), [AWS 8.1.2 README](https://github.com/splunk/splunk-add-on-for-amazon-web-services/blob/286b596d3a71f991f210a165178692fcc086afce/docs/thirdpartycredits/drafts/8.1.2/README.md), [AWS 8.2.1 release records](https://github.com/splunk/splunk-add-on-for-amazon-web-services/tree/4819fc65695336ebbb7207d39d822fa46b24a7f9/docs/thirdpartycredits/drafts/8.2.1), and [UCC PR #2120](https://github.com/splunk/addonfactory-ucc-generator/pull/2120). Private companion conversation extracts preserve the discussions and corrections behind the summary; they are intentionally not committed to this reusable repository.
+
+## Cleanup completed after handoff
+
+The authorized 3 December cleanup removes superseded implementation plans and
+consolidates duplicate consuming-TA records while preserving the reviewed
+configuration and report bytes. Historical release records remain accessible
+at the pinned pre-cleanup commits above. The release-directory configuration
+is now the sole editable copy on the cleaned AWS branches; the root compatibility
+copies were removed after caller review. See the [cleanup assessment](fossa-credits-cleanup-assessment.md)
+for retained interfaces and the separate local preservation boundary.

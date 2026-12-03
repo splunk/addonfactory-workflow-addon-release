@@ -1,59 +1,54 @@
 # FOSSA credits future research and work
 
-Collected on 30 October 2026 from the AWS TA 8.1.2 credits audit. These are
-deferred investigations, not approved implementation requirements. Resolve the
-evidence and reporting approach before adding a new scanner or changing the
-public credits format.
+These are deferred investigations, not approved implementation requirements.
+Keep consuming-TA component versions, scan/release revisions, findings and
+review decisions in that TA's repository. The operating contract is in the
+[JSON runbook](../runbooks/fossa-credits-json.md); implementation history and
+the agreed initial CI scope are in the [handoff](fossa-credits-handoff.md).
 
-## Native and runtime dependency inventory
+## Native and runtime inventory
 
-The shipped `cryptography 45.0.6` binaries contain OpenSSL 3.5.2 and Rust crate
-version/source-path evidence that is absent from the current credits. The
-release also contains Windows `python3.dll` and compiled Go/Rust runtime code.
-The existing libffi notice under cffi is already present; its exact version
-and platform linkage remain open. The self_cell symbols establish a review
-candidate, but the proposed 1.2.0 version is inferred from a lockfile rather
-than an exact binary version declaration.
+Determine which build inventories, binary inspection tools and scan inputs
+can establish the distributed inventory across supported platforms. Account
+for libraries, runtimes and vendored material bundled inside other packages.
+Distinguish binary markers from proof of linked code, runtime components from
+build/procedural-macro dependencies, and lockfile versions from embedded
+version declarations. Treat forwarding libraries separately from runtimes.
 
-Research which existing build SBOMs, binary inspection tools and FOSSA scan
-inputs can establish the complete distributed inventory. Compare Windows,
-Linux and macOS variants. Distinguish a binary marker from proof of linked
-code, and runtime dependencies from build/procedural-macro dependencies.
-Determine how to represent each confirmed component and applicable terms in
-the existing resolutions/additions/notices configuration before implementing
-an inventory gate. Do not describe the audit's observed crate list as complete.
+Map confirmed components and applicable grants into the existing reviewed
+resolutions/additions/notices contract before adding an inventory gate.
+An observed subset is not a complete inventory. Build-time dependency
+inventory is a separate workstream from the initial same-run FOSSA CI task.
 
-## Applicability of embedded code and license notices
+## Embedded code, data and supporting notices
 
-Status: pending further review after the 30 October 2026 audit, together with
-native inventory research. This includes uncertainty about code snippets,
-adaptations and data used inside dependencies, not only standalone libraries.
+Determine whether the material covered by another grant is distributed,
+including fragments, adaptations, data sets and compiled or bundled code.
+Source included in an archive may count even when it is not executed.
+Keep known terms separate from unanswered distribution or derivation questions.
 
-For an identified third-party file, code fragment, palette/data set or
-adaptation, determine whether the covered material is distributed in the TA.
-Compiled or bundled code counts even when the original file/header is absent.
-Source included in an archive may count even when never executed.
+Use exact source maps, emitted-module records, compiled-source evidence and
+provenance comparisons. Absence of marker strings, direct imports or original
+filenames does not prove removal. Name-based attribution manifests can hide
+multiple versions and do not establish every embedded subcomponent's scope.
+An algorithm reference alone does not establish copied expression.
 
-Open candidates include chroma-js ColorBrewer/X11 data; numbro's Numeral.js
-and BigNumber portions; ace-builds modes/themes; jsPDF/Adobe portions; vfile's
-browser minpath; moment-timezone inside @splunk/moment; embedded
-fast-deep-equal inside fast-json-patch; Arrow Go rounding's NumPy provenance;
-and the exact coverage of MapLibre's already-retained embedded notices.
-For react-ui 5.0.0, the shipped TextArea shadow-height implementation has a
-small height adjustment compared with the published package. Its identified
-Call-Em-All MIT notice is retained conservatively; exact source/build identity
-is a separate provenance question for future review.
-For Arrow, absence of NumPy C files does not settle derivation of the compiled
-Go implementation. MapLibre's notices are currently included conservatively,
-so uncertain scope is not a demonstrated missing public notice.
+The current notice contract supports `applicability: unresolved` and blocks
+completion in that state. Establish evidence before choosing `confirmed` or
+`not_shipped`. A conservatively retained notice is not a demonstrated omission.
 
-Use exact source maps, build/render module records, compiled source evidence
-and code provenance comparisons. Absence of marker strings or direct imports
-does not prove removal. The UCC Rollup licenses manifest provides positive
-package-name rendering evidence, while its name-based aggregation can hide
-multiple versions and does not establish every embedded subcomponent's scope.
+## Repeatable research and reporting
 
-The current notice contract already supports `applicability: unresolved` and
-blocks completion for that state. Establish evidence for `confirmed` or
-`not_shipped` before changing those decisions. Decide whether the existing
-review skill and evidence records are sufficient before adding automation.
+Keep reusable exact-version upstream facts separate from artifact-bound
+inclusion, exclusion and applicability decisions. Require stronger evidence
+for new identities than a package-name attribution match. Investigate a
+generic exact-artifact evidence collector only as a separate scoped change;
+the proposed collector is not part of the current runtime.
+
+Reconcile canonical Apache document presentation with the current appendix
+cleanup finding. Preserve complete reviewed legal documents and genuine
+attribution; do not clear findings by inventing a holder or dropping terms.
+Other license families do not yet have universal full-body equivalence checks.
+
+Historical execution plans are preserved in Git history. The runbook, skill,
+tests and handoff are the maintained sources for the delivered behavior.
