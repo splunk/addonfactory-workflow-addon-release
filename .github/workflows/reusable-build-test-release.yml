@@ -4225,7 +4225,7 @@ jobs:
 
       - name: Publish or refresh the release CIM documentation PR and update Jira
         if: always()
-        uses: splunk/addonfactory-workflow-addon-release/.github/actions/publish-rfct-docs@552e96698954d3dc8d548d013b91ca918fd37401
+        uses: splunk/addonfactory-workflow-addon-release/.github/actions/publish-rfct-docs@8bb1ac5ef43c7d743c43c6a368cf0413f84a8d05
         with:
           result: ${{ runner.temp }}/rfct-evidence/result.json
           docs-directory: ${{ runner.temp }}/rfct-evidence/cluster/docs
