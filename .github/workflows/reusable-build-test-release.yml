@@ -4208,7 +4208,7 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@v8.0.1
         with:
-          name: rfct-cim-changes-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.run-rfct.outputs.artifact-name }}
           path: ${{ runner.temp }}/rfct-evidence
 
       - name: Create GitHub App token for the documentation PR
