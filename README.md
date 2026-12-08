@@ -6,8 +6,11 @@
     * [Default flow. Dependent on develop](#default-flow-dependent-on-develop)
     * [Backporting to old releases](#backporting-to-old-releases)
   * [[Internal] Development flow](#internal-development-flow)
+  * [Work intake](#work-intake)
 * [Spec reusable-build-test-release](#spec-reusable-build-test-release)
   * [Workflow Inputs](#workflow-inputs)
+  * [Workflow Secrets](#workflow-secrets)
+  * [Contributing and validation](#contributing-and-validation)
   * [General troubleshooting](#general-troubleshooting)
   * [[Job] validate-custom-version](#job-validate-custom-version)
   * [[Job] check-splunktafunctionaltests-exists](#job-check-splunktafunctionaltests-exists)
@@ -176,6 +179,14 @@ gitGraph
   * backport the change back to the `develop` branch
   * new version of the workflow is going to be released (v4.17.0 (before) -> v4.17.1 (after)) and it will automatically applied to all the repositories
 
+## Work intake
+
+Create and track repository work in the [Jira `ADDON` project](https://splunk.atlassian.net/jira/software/c/projects/ADDON/issues).
+Jira is the authoritative intake and status record; GitHub issue creation is disabled for this repository.
+Pull-request titles must include the corresponding `ADDON-XXXXX` key, and merged commits report their references
+back to Jira. Do not disclose a suspected security vulnerability in Jira or a public GitHub item; use the
+organization's approved private security-reporting channel.
+
 # Spec reusable-build-test-release
 ## Workflow Inputs
 * `marker` - list of markers used to parallelize modinput tests
@@ -184,14 +195,82 @@ gitGraph
 * `custom-version` - version used for release on manual workflow trigger (format: `x.x.x`)
 * `execute-tests-on-push-to-release` - enable tests on push to `release/*` branch - default `false`
 * `k8s-environment` - k8s environment for testing, choices: `production` (default) or `staging`
-* `k8s-manifests-branch` - k8s-manifests branch for testing, default `v4.4`
+* `k8s-manifests-branch` - k8s-manifests branch for testing, default `v4.5`
 * `scripted-inputs-os-list` - list of OSes used for scripted inputs tests (default includes ubuntu 16.04–24.04 and redhat 8.4–9.5)
 * `upgrade-tests-ta-versions` - list of TA versions (format `X.X.X`) used as starting points for upgrade tests; e.g. `['7.6.0', '7.7.0']`
 * `wfe-run-on-splunk-latest` - when `true` forces WFE tests to run only on the latest Splunk version; when `false` runs on all supported Splunk versions required for release; default `false`
-* `python-version` - Python version used for testing, default `3.9`
+* `python-version` - Python version for package build and unit tests. Supports `3.9` and `3.13`, with `3.13` as the default.
+* `test-python-version` - Python version for pre-commit, WFE test tooling, and test dependencies. Supports `3.9` and `3.13`, with `3.13` as the default.
 * `spl2-generate` - when `true` enables SPL2 generation, default `false`
-* `gs-image-version` - version of the GS Scorecard Docker image, default `1.2`
-* `gs-version` - version of the GS Scorecard tool, default `0.3`
+* `gs-image-version` - TA Validator Docker image tag in ECR, default `1.6.0`
+* `gs-version` - TA Validator tool version, default `0.3`
+* `rfct-image` - full `ta-automation/rfct` ECR image pinned by SHA256 digest. Defaults to the
+  published `1.1.0` digest. WFE pulls it using the cluster image-pull identity.
+
+RFCT runs automatically for trusted PRs targeting `main` and pushes to `main` when the planner finds
+relevant changes. It compares the current build with the highest usable stable release and reuses
+`k8s-environment` and `k8s-manifests-branch` for provisioning and runtime helpers.
+
+### Python migration contract
+
+The package build now defaults to Python 3.13. Each input has its own default.
+Set `python-version: "3.9"` to build and run unit tests on 3.9 while pre-commit
+and WFE use 3.13. Set `test-python-version: "3.9"` when test tooling needs 3.9,
+and set both inputs to `"3.9"` when both paths need it. Invalid values fail in
+`setup-workflow` before pre-commit, build, unit tests, or WFE submission.
+
+Deploy the coordinated WFE templates and images before adopting this release.
+SPL2 uses its separate image compatibility mapping in the WFE templates.
+The Splunk version and its server configuration determine which interpreter
+executes the add-on inside Splunk.
+
+Unit tests run once on the selected version. The JUnit artifact is named
+`test-results-unit-python_<selected-version>`: `test-results-unit-python_3.13`
+for the default or `test-results-unit-python_3.9` for the override. The removed
+parallel 3.13 job no longer guarantees a `_3.13` artifact for a 3.9 caller.
+Artifact consumers must select the configured version or match
+`test-results-unit-python_*`.
+
+## Workflow Secrets
+
+All secrets below are declared `required: true` under `on.workflow_call.secrets` and must be passed by
+the calling repository's workflow (see [addonfactory-repository-template](https://github.com/splunk/addonfactory-repository-template)).
+
+* `GH_APP_CLIENT_ID`, `GH_APP_PRIVATE_KEY` - GitHub App credentials used to mint short-lived installation
+  tokens (`actions/create-github-app-token`) for the `run-gs-scorecard` and `publish` jobs, replacing a
+  long-lived PAT.
+* `SEMGREP_PUBLISH_TOKEN` - Semgrep token used by the `semgrep` job to run SAST scanning.
+* `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION` - AWS credentials used across the
+  `build`, `run-btool-check`, `run-knowledge-tests`, `run-ui-tests`, `run-modinput-tests`,
+  `run-ucc-modinput-tests`, `run-upgrade-tests`, and `run-scripted-input-tests-full-matrix` jobs to upload
+  build/test artifacts to S3 and to configure AWS for k8s-based test execution.
+* `OTHER_TA_REQUIRED_CONFIGS` - suffix appended to the Splunk version string (e.g. in artifact/job-summary
+  names) across the same k8s-based test jobs listed above, to disambiguate a TA-specific Splunk
+  configuration variant.
+* `FOSSA_API_KEY` - API token for the FOSSA app, used by the `fossa-scan` job for license/vulnerability
+  scanning.
+* `SA_GH_USER_NAME`, `SA_GH_USER_EMAIL`, `SA_GPG_PRIVATE_KEY`, `SA_GPG_PASSPHRASE` - service-account git
+  identity and GPG signing key used to sign the semantic-release commit in the `publish` job (also used by
+  `SA_GH_USER_NAME` alone as the AppInspect API username in `run-gs-scorecard`).
+* `SPL_COM_USER`, `SPL_COM_PASSWORD` - splunk.com credentials used by the `appinspect-api` job (AppInspect
+  API submission) and by the `run-gs-scorecard` job (as `APPINSPECT_USER`/`APPINSPECT_PASS`).
+* `GSSA_AWS_ACCESS_KEY_ID`, `GSSA_AWS_SECRET_ACCESS_KEY` - separate AWS credentials (distinct from the
+  `AWS_*` secrets above) scoped to the `run-gs-scorecard` job, used to pull the GS Scorecard Docker image
+  from its ECR registry.
+* `ATLASSIAN_EMAIL`, `ATLASSIAN_TOKEN` - Atlassian user credentials used by the `comment-on-jira` job to
+  post commit-reference comments on Jira tickets; the user needs comment permission on
+  `https://splunk.atlassian.net`.
+
+RFCT uses the existing `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_DEFAULT_REGION`
+for WFE input/artifact transport and Argo-token acquisition in the selected `k8s-environment`.
+It does not require separate GitHub ECR credentials. The WFE cluster must be authorized to pull
+`ta-automation/rfct`; endpoint credentials stay in cluster-mounted secrets and are never staged
+in the comparison request or uploaded with results.
+
+## Contributing and validation
+
+Maintainers should follow [`AGENTS.md`](AGENTS.md) for local validation, reusable-workflow wiring, scenario-specific TA
+E2E testing, evidence requirements, cleanup, and the workflow/template release handoff.
 
 ## General troubleshooting
 
@@ -647,21 +726,58 @@ appinspect-api-html-report-self-service
 
 **Description**
 
-- This job runs the Gold Standard Scorecard quality assessment tool to evaluate the add-on against security and quality standards.
+- This compatibility-named job runs the TA Validator quality assessment to evaluate the add-on against security and quality standards.
 
-- The GS Scorecard tool is containerized and runs in a Docker container, analyzing the repository and generating a comprehensive quality report.
+- TA Validator runs in a Docker container, analyzes the repository, and generates a quality report.
 
 - This job runs only after a successful build, either on push events to the main branch or when the execute_gs_scorecard label is added to a pull request.
 
 **Action used:** 
 - AWS ECR (Elastic Container Registry) for Docker image storage
-- Custom Docker image: `ta-automation/gs-scorecard` pushed from GitLab GS Scorecard repository
+- Custom Docker image: `ta-automation/gs-scorecard:1.6.0` pushed from the TA Validator repository
+- `splunk/addonfactory-workflow-addon-release/.github/actions/prepare-ta-validator-exceptions@v5.7.0`
+- `splunk/addonfactory-workflow-addon-release/.github/actions/run-ta-validator@v5.7.0`
+
+### Temporary pull-request exceptions
+
+The exception lifecycle has one file format and one evaluation input:
+
+1. A committed `.ta-validator-exceptions.yaml` holds permanent declarations.
+2. On a pull request, developers edit the active YAML fence in the single
+   automation-managed **TA Validator exceptions** comment, then select
+   **Re-run all jobs**. Editing the comment alone does not start a workflow.
+3. The workflow extracts that fence unchanged and asks TA Validator to merge it
+   with the committed file into one validated effective file.
+4. The evaluation job installs the effective file as
+   `.ta-validator-exceptions.yaml` in its ephemeral checkout.
+5. Normal TA Validator evaluation reads only that conventional file; it does
+   not know about pull-request comments or temporary transport inputs.
+
+The comment and committed file use the same canonical YAML document:
+
+```yaml
+version: 1
+exceptions:
+  - check_slug: sensitive-data
+    detection_slug: credential-exposure
+    category: false_positive
+    justification: This one detection is expected while ADDON-12345 is addressed.
+```
+
+Every declaration requires `check_slug`, `category` (`false_positive` or
+`accepted_gap`), and non-empty `justification`; `detection_slug` is optional. A
+declaration without `detection_slug` targets the entire check, including a
+check made up of structured detections. TA Validator validates both documents,
+rejects duplicate or unknown targets, and writes the effective file before the
+full evaluation starts. Malformed permanent and comment inputs therefore fail
+early through the same validation path. A valid declaration that produces no
+suppressible result is reported as a warning only.
 
 **Pass/fail behaviour:**
 
-- The job executes the GS Scorecard analysis and generates a quality report.
+- The job executes TA Validator analysis and generates a quality report.
 
-- The job requires proper AWS credentials for accessing the ECR registry and GitHub credentials for repository analysis.
+- The job requires proper AWS credentials for accessing the ECR registry and GitHub credentials for repository analysis. On pull requests, it consumes only the validated, short-lived exception artifact produced by the preparation job.
 
 **Troubleshooting steps for failures if any:**
 
@@ -670,9 +786,9 @@ appinspect-api-html-report-self-service
   - `GH_APP_PRIVATE_KEY` (secret) and `GH_APP_CLIENT_ID` (variable) for GitHub App authentication, and `SA_GH_USER_NAME` for GitHub access
   - `SPL_COM_USER` and `SPL_COM_PASSWORD` for AppInspect integration
 
-- Check that the Docker image version specified via the `gs-image-version` workflow input (`GS_IMAGE_VERSION` env var, default `1.2`) exists in the ECR registry. The GS Scorecard tool version is controlled separately via `gs-version` input (`GS_VERSION` env var, default `0.3`).
+- Check that the Docker image tag specified via the `gs-image-version` workflow input (`GS_IMAGE_VERSION` env var, default `1.6.0`) exists in the ECR registry. The TA Validator tool version is controlled separately via `gs-version` input (`GS_VERSION` env var, default `0.3`).
 
-- Review the job logs for specific error messages from the GS Scorecard tool.
+- Review the job logs for specific error messages from TA Validator.
 
 - Ensure the build job completed successfully before this job runs, as it depends on the build artifacts.
 
@@ -695,7 +811,7 @@ gs-scorecard-report (gs_scorecard.html)
 
 **Description:**
 
-- Unit tests run in two parallel jobs, `run-unit-tests-py39` and `run-unit-tests-py313`, executing the same suite against Python 3.9 and 3.13 respectively.
+- Unit tests and the package build run on `python-version` (default `3.13`, or `3.9` when overridden). Pre-commit and WFE test tooling use `test-python-version`.
 
 **Action used:** NA
 
@@ -709,7 +825,7 @@ gs-scorecard-report (gs_scorecard.html)
 
 **Artifacts:**
 
-- Junit Test result xml file
+- JUnit XML in `test-results-unit-python_<selected-version>` (see the Python migration contract above).
 
 ## [Job] run-btool-check
 
@@ -1022,6 +1138,158 @@ argo-logs
 ```
 
 
+
+## [Job] plan-rfct
+
+**Description:**
+
+- Automatically plans an RFCT comparison for trusted same-repository pull requests targeting `main`
+  and pushes to `main`. Other events/branches, forks and `pull_request_target` are skipped before
+  credentialed RFCT work. No enable flag or repository-variable switch is required.
+- Runs only when a supported mapping or knowledge-data path changes:
+  `package/**/*.conf`, `package/default/data/models/**`, `package/default/data/spl2/**`,
+  `package/lookups/**`, `globalConfig.json`, or `tests/knowledge/**`. Added, modified, deleted and
+  both sides of renamed paths count.
+- Lists the add-on repository's GitHub releases, filters drafts/prereleases and releases without
+  one identifiable full `.spl` package, then selects the highest numeric stable version whose
+  commit differs from this run's build. It prefers an asset ending in `-<version>.spl` over
+  deployment partitions. Annotated tags are resolved to their underlying commit.
+- The candidate always comes from this run's build. Manual release overrides are not part of this
+  automatic path. Candidate CI version numbers are not used to rank published baselines.
+- Freezes release/tag/commit/asset identifiers so another release appearing mid-run cannot change
+  the comparison. If no usable baseline exists, planning records `no-baseline` and succeeds with
+  a skip; it never fabricates a no-change result.
+- Uses the event's actual build revision for path detection: PR base versus the built merge commit,
+  or push before/after with the baseline commit as the new-branch fallback.
+
+**Action used:**
+
+- Internal `plan-rfct`, loaded from a reviewed workflow-repository commit independently of TA code.
+
+**Artifacts:**
+
+- `rfct-plan-<run-id>-<attempt>` contains `rfct-plan.json`, including the selected release and exact
+  build identities and a structured `baseline_selection` audit of selected/skipped releases.
+- A newer stable release with missing/ambiguous packages triggers an Actions warning only when an
+  older baseline is actually selected. The generated job summary explains that fallback; normal
+  draft/prerelease filtering remains informational. No-baseline/path skips retain their audit.
+
+## [Job] run-rfct
+
+**Description:**
+
+- Requires a proceeding RFCT plan and successful `build`/`meta` jobs. It downloads the baseline
+  release asset and the candidate package artifact produced by this run, exports the exact built
+  source without `.git`, validates app identities/versions, and records package/source checksums.
+- Reuses `k8s-environment` for the WFE Argo endpoint, token secret and artifact bucket. It affects
+  the other WFE jobs too; RFCT has no separate environment input.
+- Reuses `k8s-manifests-branch` for the provisioning/runtime helpers. A scoped read-only GitHub App
+  installation token resolves the selected branch/tag to a full commit once before staging.
+  The resolved SHA is frozen in the request and supplied to both provisioners and the worker.
+  The internal preparation/controller interfaces also accept reviewed full SHAs. Shared callers
+  normally select a branch/tag compatible with the other WFE jobs. A branch/tag without RFCT runtime support
+  fails before upload or cluster work. There is no fallback to a different manifests revision.
+- Submits the controller action's internal `rfct-comparison` template default. Argo provisions two
+  isolated Splunk environments, installs one TA version on each, generates one raw corpus, replays
+  it independently, and runs comparison/formatting in the published RFCT image. Both sides use the
+  same Splunk version selected from add-on metadata; SC4S metadata is reused when applicable.
+- Waits for terminal Argo state, verifies workflow UID/image/version provenance, downloads complete
+  evidence and publishes GitHub artifacts. Argo owns paired namespace cleanup, including failure
+  and graceful cancellation. Endpoint config and live credentials are excluded from artifacts.
+
+**Public configuration and prerequisites:**
+
+- `rfct-image` is the only RFCT-specific public input. It defaults to RFCT 1.1.0 in the approved ECR
+  repository, pinned by digest; the WFE cluster image-pull identity downloads it.
+- Install the reviewed RFCT WorkflowTemplate and supporting resources through the WFE GitOps
+  repository before releasing/enabling this automatic behavior. The recipe name is internal.
+- Publish the RFCT-compatible shared manifests `v4.5` release before releasing this workflow,
+  which selects it by default through `k8s-manifests-branch`. Explicit older overrides such as
+  `v4.3` or `v4.4` must also be advanced to an RFCT-compatible ref. Development can select the
+  reviewed feature branch through that same shared input.
+- The existing GitHub App credentials must have read access to `ta-automation-k8s-manifests`.
+  No additional workflow-level secrets are introduced.
+- Knowledge samples must use a supported replay transport. Unsupported modes fail explicitly;
+  corpus/transport limits are documented in the manifests runtime.
+
+**Pass/fail behavior:**
+
+| Outcome | Job result |
+|---|---|
+| Valid CIM differences | Success, `status: changes`, JSON and versioned docs |
+| Complete comparison with matching results | Success, `status: no-changes`, JSON and explicit documentation |
+| Ineligible event/path or no automatic baseline | Planning records a skip; no cluster workload |
+| Invalid input, incompatible manifests or mismatched provenance | Failure with diagnostics |
+| Provisioning, replay, empty expected data, comparison or formatter failure | Failure retaining phase evidence |
+| Timeout or cancellation | Graceful Argo stop requests paired cleanup; server deadline/namespace TTL remain fallbacks |
+
+The job remains advisory and excluded from `pre-publish`. Success requires a successful Argo workflow
+and validated complete comparison evidence; empty or missing reports cannot pass.
+
+**Artifacts:**
+
+`rfct-cim-changes-<run-id>-<attempt>` contains:
+
+```text
+result.json                      # GitHub event, release/build and helper provenance
+cluster/result.json              # Cluster outcome and workflow UID
+cluster/execution.json           # Phase outcomes
+cluster/controller.json          # Submission, polling and collection outcome
+cluster/controller-events.jsonl  # Retained controller lifecycle diagnostics
+cluster/comparison/report.json
+cluster/docs/CIMChanges/<candidate-version>/index.md
+cluster/docs/...                 # Full formatter tree
+cluster/logs/...                 # Sanitized diagnostics
+```
+
+S3 output keys include the Argo workflow UID in addition to the GitHub run/attempt. The controller
+rejects stale/mismatched results and unsafe archives. Reports stay within the calling TA's artifact
+access boundary; publishing them to a documentation site is a separate consumer.
+
+### RFCT diagnostics
+
+The scripts emit structured progress records to stderr, leaving JSON/output protocols intact:
+
+| Component | Useful diagnostics |
+| --- | --- |
+| Planner | Event eligibility, release filters, selected baseline/commit, changed-path counts, skip reasons and fallback warnings |
+| Input preparation | Requested/resolved manifests revision, runtime compatibility, package versions/checksums/bytes, source archive totals and staged references |
+| Controller | Request checksum, intended/submitted workflow name and UID, phase/node transitions and one-minute waiting summaries, transient retries/recovery, timeout/cancellation, artifact collection and final status |
+| Cluster bootstrap | Download/checksum verification, safe extraction totals, worker launch/exit and output archiving |
+| RFCT worker | Phase timings, installed versions, corpus hash/transport totals, replay/indexed counts, bounded ingestion progress and comparison/format outcomes |
+| Cleanup | Ownership verification, already-absent environments, deletion attempts/completion and refused mismatched ownership |
+
+Controller progress survives in `cluster/controller-events.jsonl`; worker progress survives in
+`cluster/logs/worker.log`. Available evidence is uploaded after execution failures as well as success.
+Metadata is bounded and credential-redacted. Ordinary log records escape workflow-command markers
+and controls; raw event/source contents, environment dumps and credential-bearing command lines
+are never diagnostic fields. Cleanup-request failures produce an Actions warning while preserving
+the original failure/cancellation reason.
+
+### Calling the WFE controller directly
+
+The internal controller action accepts a validated schema-version1 request with S3 references,
+checksums, exact source/helper revisions, image digest, run identity and output prefix. Its request
+contains no endpoint credentials. This lower-level interface remains available to trusted development
+callers; the reusable release workflow uses the automatic build comparison described above.
+
+```yaml
+- id: rfct
+  uses: splunk/addonfactory-workflow-addon-release/.github/actions/run-rfct@<reviewed-sha>
+  env:
+    ARGO_SERVER: argo.staging.wfe.splgdi.com:443
+    ARGO_HTTP1: "true"
+    ARGO_SECURE: "true"
+    ARGO_TOKEN: ${{ steps.argo-token.outputs.token }}
+  with:
+    request-path: ${{ runner.temp }}/rfct/request.json
+    request-url: s3://ta-staging-artifacts/rfct/<repository>/<run>/<attempt>/inputs/request.json
+    manifests-ref: <resolved-manifests-sha>
+    output-directory: ${{ runner.temp }}/rfct/output/cluster
+    timeout-seconds: "4200"
+```
+
+Always upload the output directory, including `controller.json`, after failures as well as success.
 
 ## [Job] pre-publish
 

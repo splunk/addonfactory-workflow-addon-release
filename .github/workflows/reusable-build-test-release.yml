@@ -39,7 +39,7 @@ on:
         required: false
         description: "branch for k8s manifests to run the tests on"
         type: string
-        default: "v4.4"
+        default: "v4.5"
       scripted-inputs-os-list:
         required: false
         description: "list of OS used for scripted input tests"
@@ -59,9 +59,14 @@ on:
         default: "false"
       python-version:
         required: false
-        description: "Python version to use for testing"
+        description: "Python version for package build and unit tests (3.9 or 3.13)"
         type: string
-        default: "3.9"
+        default: "3.13"
+      test-python-version:
+        required: false
+        description: "Python version for pre-commit, WFE test tooling, and test dependencies (3.9 or 3.13)"
+        type: string
+        default: "3.13"
       spl2-generate:
         required: false
         description: "Run spl2-generate hook during pre-commit step"
@@ -69,14 +74,20 @@ on:
         default: false
       gs-image-version:
         required: false
-        description: "Version of the GS scorecard Docker image"
+        description: "TA Validator image version"
         type: string
-        default: "1.2"
+        default: "1.6.0"
       gs-version:
         required: false
-        description: "Version of the GS scorecard"
+        description: "TA Validator tool version"
         type: string
         default: "0.3"
+      rfct-image:
+        required: false
+        description: >-
+          Approved ta-automation/rfct ECR image pinned by digest. Kubernetes pulls the image using the WFE cluster identity; the default is RFCT 1.1.0.
+        type: string
+        default: "956110764581.dkr.ecr.us-west-2.amazonaws.com/ta-automation/rfct@sha256:fde0822f3163777f82cd1c69b3e61a42cea5297d8df483398e05effaac25c54f"
     secrets:
       GH_APP_CLIENT_ID:
         description: GitHub App Client ID for authentication
@@ -140,8 +151,10 @@ concurrency:
   cancel-in-progress: true
 env:
   PYTHON_VERSION: ${{ inputs.python-version }}
+  TEST_PYTHON_VERSION: ${{ inputs.test-python-version }}
   POETRY_VERSION: "2.2.1"
   POETRY_EXPORT_PLUGIN_VERSION: "1.9.0"
+  FOSSA_CLI_VERSION: "v3.18.4"
   GS_IMAGE_VERSION: ${{ inputs.gs-image-version }}
   GS_VERSION: ${{ inputs.gs-version }}
 jobs:
@@ -149,7 +162,7 @@ jobs:
     runs-on: ubuntu-latest
     if: ${{ github.event.inputs.custom-version != '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - name: Validate custom version
         run: |
           if [[ ! ${{ github.event.inputs.custom-version }} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -166,7 +179,7 @@ jobs:
   check-splunktafunctionaltests-exists:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - run: |
           if grep -q 'splunktafunctionaltests' poetry.lock || grep -q 'splunktafunctionaltests' dev_deps/requirements_dev.txt 2>/dev/null; then
             echo "::warning title=\"splunktafunctionaltests\" should NOT be used for modinput tests::For more details, please see https://splunk.slack.com/archives/C081JT7R69Z/p1754662758743839."
@@ -181,7 +194,7 @@ jobs:
       docs-only: ${{ steps.check.outputs.docs-only }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Fetch all refs
         run: git fetch --prune --unshallow
@@ -221,6 +234,20 @@ jobs:
       argo_server_domain_k8s: ${{ steps.k8s-environment.outputs.argo_server_domain }}
       argo_token_secret_id_k8s: ${{ steps.k8s-environment.outputs.argo_token_secret_id }}
     steps:
+      - name: Validate selected Python versions
+        run: |
+          validate_python_version() {
+            case "$2" in
+              3.9|3.13) ;;
+              *)
+                echo "::error::$1 must be 3.9 or 3.13."
+                exit 1
+                ;;
+            esac
+          }
+          validate_python_version python-version "$PYTHON_VERSION"
+          validate_python_version test-python-version "$TEST_PYTHON_VERSION"
+
       - name: set k8s environment
         id: k8s-environment
         run: |
@@ -241,7 +268,7 @@ jobs:
           fi
 
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Determine Test Execution Flags
         id: determine-test-execution-flags
@@ -469,7 +496,7 @@ jobs:
       contents: write
       packages: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: false
           persist-credentials: false
@@ -513,11 +540,12 @@ jobs:
     outputs:
       report-url: ${{ steps.fossa-scan.outputs.FOSSA_REPORT_URL }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - name: run fossa analyze and create report
         id: fossa-scan
         run: |
-          curl -H 'Cache-Control: no-cache' https://raw.githubusercontent.com/fossas/fossa-cli/master/install-latest.sh | bash
+          # Pin both the installer source and the CLI release it downloads.
+          curl -H 'Cache-Control: no-cache' https://raw.githubusercontent.com/fossas/fossa-cli/e59af1e6863c93767820aa2f6ac72f487faa2931/install-latest.sh | bash -s -- "$FOSSA_CLI_VERSION"
           fossa analyze --branch "$FOSSA_BRANCH" --debug 2>&1 | tee /tmp/fossa_analyze_output.txt
           exit_code="${PIPESTATUS[0]}"
           FOSSA_REPORT_URL=$(grep -o 'https://app.fossa.com[^ ]*' /tmp/fossa_analyze_output.txt || true)
@@ -535,13 +563,13 @@ jobs:
         env:
           FOSSA_API_KEY: ${{ secrets.FOSSA_API_KEY }}
       - name: upload THIRDPARTY file
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         with:
           name: THIRDPARTY
           path: /tmp/THIRDPARTY
       - name: upload fossa test output
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         with:
           name: fossa-test-output
           path: fossa-test-output.txt
@@ -560,7 +588,7 @@ jobs:
       active-issues: ${{ steps.fossa-license-test.outputs.active-issues }}
     steps:
       - name: download fossa test output
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.1
         with:
           name: fossa-test-output
       - name: run fossa license test
@@ -618,9 +646,9 @@ jobs:
     outputs:
       active-issues: ${{ steps.fossa-vulnerability-test.outputs.active-issues }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - name: download fossa test output
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.1
         with:
           name: fossa-test-output
       - name: run fossa vulnerability test
@@ -699,18 +727,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
       - name: REUSE Compliance Check
         uses: fsfe/reuse-action@v6.0.0
 
   pre-commit:
+    needs: setup-workflow
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v6.3.0
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/setup-java@v5
+          python-version: ${{ env.TEST_PYTHON_VERSION }}
+      - uses: actions/setup-java@v5.7.0
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -729,13 +758,13 @@ jobs:
     steps:
       - name: Checkout
         if: github.event_name != 'pull_request'
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           submodules: false
           fetch-depth: "0"
       - name: Checkout for PR
         if: github.event_name == 'pull_request'
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           submodules: false
           fetch-depth: "0"
@@ -753,8 +782,8 @@ jobs:
     with:
       block_mode: "policy"
 
-  run-unit-tests-py39:
-    name: run-unit-tests (3.9)
+  run-unit-tests:
+    name: run-unit-tests (${{ inputs.python-version }})
     runs-on: ubuntu-22.04
     needs:
       - setup-workflow
@@ -766,24 +795,22 @@ jobs:
       packages: read
       statuses: read
       checks: write
-    env:
-      UNIT_TESTS_PYTHON_VERSION: "3.9"
     steps:
-      - uses: actions/create-github-app-token@v3
+      - uses: actions/create-github-app-token@v3.2.0
         id: app-token
         with:
           client-id: ${{ secrets.GH_APP_CLIENT_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v6.3.0
         with:
-          python-version: ${{ env.UNIT_TESTS_PYTHON_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
       - name: Setup addon
         run: |
           if [ -f "poetry.lock" ]
           then
-            python${{ env.UNIT_TESTS_PYTHON_VERSION }} -m pip install poetry==${{ env.POETRY_VERSION }} poetry-plugin-export==${{ env.POETRY_EXPORT_PLUGIN_VERSION }}
+            python${{ env.PYTHON_VERSION }} -m pip install poetry==${{ env.POETRY_VERSION }} poetry-plugin-export==${{ env.POETRY_EXPORT_PLUGIN_VERSION }}
             mkdir -p package/lib || true
             poetry check --lock
             poetry export --without-hashes --with dev -o package/lib/requirements.txt
@@ -793,8 +820,8 @@ jobs:
           fi
           git config --global --add url."https://x-access-token:${{ steps.app-token.outputs.token }}@github.com".insteadOf https://github.com
           git config --global --add url."https://x-access-token:${{ steps.app-token.outputs.token }}@github.com".insteadOf ssh://git@github.com
-          python${{ env.UNIT_TESTS_PYTHON_VERSION }} -m venv ~/.dev_venv
-          ~/.dev_venv/bin/python${{ env.UNIT_TESTS_PYTHON_VERSION }} -m pip install -r package/lib/requirements.txt
+          python${{ env.PYTHON_VERSION }} -m venv ~/.dev_venv
+          ~/.dev_venv/bin/python${{ env.PYTHON_VERSION }} -m pip install -r package/lib/requirements.txt
       - name: Create directories
         run: |
           mkdir -p /opt/splunk/var/log/splunk
@@ -802,7 +829,7 @@ jobs:
       - name: Copy pytest ini
         run: cp tests/unit/pytest-ci.ini pytest.ini
       - name: Run Pytest with coverage
-        run: ~/.dev_venv/bin/python${{ env.UNIT_TESTS_PYTHON_VERSION }} -m pytest --cov=./ --cov-report=xml --junitxml=test-results/junit.xml tests/unit
+        run: ~/.dev_venv/bin/python${{ env.PYTHON_VERSION }} -m pytest --cov=./ --cov-report=xml --junitxml=test-results/junit.xml tests/unit
       - name: Job summary
         continue-on-error: true
         run: |
@@ -821,84 +848,10 @@ jobs:
             echo "no XML File found, exiting"
             exit 1
           fi
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: success() || failure()
         with:
-          name: test-results-unit-python_${{ env.UNIT_TESTS_PYTHON_VERSION }}
-          path: test-results/*
-
-  run-unit-tests-py313:
-    name: run-unit-tests (3.13)
-    runs-on: ubuntu-22.04
-    needs:
-      - setup-workflow
-    if: ${{ needs.setup-workflow.outputs.execute-unit == 'true' }}
-    permissions:
-      actions: read
-      deployments: read
-      contents: read
-      packages: read
-      statuses: read
-      checks: write
-    env:
-      UNIT_TESTS_PYTHON_VERSION: "3.13"
-    steps:
-      - uses: actions/create-github-app-token@v3
-        id: app-token
-        with:
-          client-id: ${{ secrets.GH_APP_CLIENT_ID }}
-          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
-        with:
-          python-version: ${{ env.UNIT_TESTS_PYTHON_VERSION }}
-      - name: Setup addon
-        run: |
-          if [ -f "poetry.lock" ]
-          then
-            python${{ env.UNIT_TESTS_PYTHON_VERSION }} -m pip install poetry==${{ env.POETRY_VERSION }} poetry-plugin-export==${{ env.POETRY_EXPORT_PLUGIN_VERSION }}
-            mkdir -p package/lib || true
-            poetry check --lock
-            poetry export --without-hashes --with dev -o package/lib/requirements.txt
-          else
-            echo "No poetry.lock found, make sure your dependencies are managed through poetry, exiting"
-            exit 1
-          fi
-          git config --global --add url."https://x-access-token:${{ steps.app-token.outputs.token }}@github.com".insteadOf https://github.com
-          git config --global --add url."https://x-access-token:${{ steps.app-token.outputs.token }}@github.com".insteadOf ssh://git@github.com
-          python${{ env.UNIT_TESTS_PYTHON_VERSION }} -m venv ~/.dev_venv
-          ~/.dev_venv/bin/python${{ env.UNIT_TESTS_PYTHON_VERSION }} -m pip install -r package/lib/requirements.txt
-      - name: Create directories
-        run: |
-          mkdir -p /opt/splunk/var/log/splunk
-          chmod -R 777 /opt/splunk/var/log/splunk
-      - name: Copy pytest ini
-        run: cp tests/unit/pytest-ci.ini pytest.ini
-      - name: Run Pytest with coverage
-        run: ~/.dev_venv/bin/python${{ env.UNIT_TESTS_PYTHON_VERSION }} -m pytest --cov=./ --cov-report=xml --junitxml=test-results/junit.xml tests/unit
-      - name: Job summary
-        continue-on-error: true
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxml2-utils
-          junit_xml_file=$(find "test-results" -name "*.xml" -type f 2>/dev/null | head -n 1)
-
-          if [ -n "$junit_xml_file" ]; then
-            total_tests=$(xmllint --xpath "count(//testcase)" "$junit_xml_file")
-            failures=$(xmllint --xpath "count(//testcase[failure])" "$junit_xml_file")
-            errors=$(xmllint --xpath "count(//testcase[error and not(failure)])" "$junit_xml_file")
-            skipped=$(xmllint --xpath "count(//testcase[skipped])" "$junit_xml_file")
-            passed=$((total_tests - failures - errors - skipped))
-            echo -e "| Total Tests | Passed Tests | Failed Tests | Errored Tests | Skipped Tests |\n| ----------- | ------------ | ------------ | ------------- | ------------- |\n| $total_tests | $passed | $failures | $errors | $skipped |" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "no XML File found, exiting"
-            exit 1
-          fi
-      - uses: actions/upload-artifact@v7
-        if: success() || failure()
-        with:
-          name: test-results-unit-python_${{ env.UNIT_TESTS_PYTHON_VERSION }}
+          name: test-results-unit-python_${{ env.PYTHON_VERSION }}
           path: test-results/*
 
   build:
@@ -912,32 +865,33 @@ jobs:
       - pre-commit
       - review_secrets
       - semgrep
-      - run-unit-tests-py39
-      - run-unit-tests-py313
+      - run-unit-tests
       - fossa-scan
-    if: ${{ !cancelled() && (needs.run-unit-tests-py39.result == 'success' || needs.run-unit-tests-py39.result == 'skipped') && (needs.run-unit-tests-py313.result == 'success' || needs.run-unit-tests-py313.result == 'skipped') && (needs.validate-custom-version.result == 'success' || needs.validate-custom-version.result == 'skipped') && (needs.check-docs-changes.outputs.docs-only == 'false') }}
+    if: ${{ !cancelled() && needs.setup-workflow.result == 'success' && (needs.run-unit-tests.result == 'success' || needs.run-unit-tests.result == 'skipped') && (needs.validate-custom-version.result == 'success' || needs.validate-custom-version.result == 'skipped') && (needs.check-docs-changes.outputs.docs-only == 'false') }}
     outputs:
       buildname: ${{ steps.buildupload.outputs.name }}
+      package-version: ${{ steps.BuildVersion.outputs.VERSION }}
+      source-sha: ${{ github.sha }}
     permissions:
       contents: write
       packages: read
     steps:
-      - uses: actions/create-github-app-token@v3
+      - uses: actions/create-github-app-token@v3.2.0
         id: app-token
         with:
           client-id: ${{ secrets.GH_APP_CLIENT_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           # Very Important semantic-release won't trigger a tagged
           # build if this is not set false
           persist-credentials: false
       - name: Setup python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v6.3.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v5.7.0
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -1055,13 +1009,13 @@ jobs:
           echo "VERSION=${FINALVERSION}" >> "$GITHUB_OUTPUT"
       - name: Download THIRDPARTY
         if: github.event_name != 'pull_request' && github.event_name != 'schedule'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.1
         with:
           name: THIRDPARTY
       - name: Download THIRDPARTY (Optional for PR and schedule)
         if: github.event_name == 'pull_request' || github.event_name == 'schedule'
         continue-on-error: true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.1
         with:
           name: THIRDPARTY
       - name: Update Notices
@@ -1115,13 +1069,13 @@ jobs:
           echo "OUTPUT=$PACKAGE" >> "$GITHUB_OUTPUT"
         if: always()
       - name: artifact-openapi
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         with:
           name: artifact-openapi
           path: ${{ github.workspace }}/${{ steps.uccgen.outputs.OUTPUT }}/appserver/static/openapi.json
         if: ${{ !cancelled() && needs.setup-workflow.outputs.has-ucc_modinput-tests == 'true' }}
       - name: artifact-splunk-base
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         with:
           name: package-splunkbase
           path: ${{ steps.slim.outputs.OUTPUT }}
@@ -1137,151 +1091,11 @@ jobs:
           basename "${{ steps.slim.outputs.OUTPUT }}"
           aws s3 cp "${{ steps.slim.outputs.OUTPUT }}" "s3://${{ needs.setup-workflow.outputs.s3_bucket_k8s }}/ta-apps/"
       - name: artifact-splunk-parts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         with:
           name: package-deployment
           path: build/package/deployment**
         if: ${{ !cancelled() }}
-
-  build-py313:
-    name: build (3.13)
-    runs-on: ubuntu-22.04
-    needs:
-      - check-docs-changes
-      - validate-custom-version
-      - setup-workflow
-      - meta
-      - compliance-copyrights
-      - pre-commit
-      - review_secrets
-      - semgrep
-      - run-unit-tests-py313
-      - fossa-scan
-    if: ${{ !cancelled() && (needs.run-unit-tests-py313.result == 'success' || needs.run-unit-tests-py313.result == 'skipped') && (needs.validate-custom-version.result == 'success' || needs.validate-custom-version.result == 'skipped') && (needs.check-docs-changes.outputs.docs-only == 'false') }}
-    permissions:
-      contents: read
-      packages: read
-    env:
-      BUILD_PYTHON_VERSION: "3.13"
-    steps:
-      - uses: actions/create-github-app-token@v3
-        id: app-token
-        with:
-          client-id: ${{ secrets.GH_APP_CLIENT_ID }}
-          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Setup python
-        uses: actions/setup-python@v6
-        with:
-          python-version: ${{ env.BUILD_PYTHON_VERSION }}
-      - uses: actions/setup-java@v5
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-      - name: create requirements file for pip
-        run: |
-          git config --global --add url."https://x-access-token:${{ steps.app-token.outputs.token }}@github.com".insteadOf https://github.com
-          git config --global --add url."https://x-access-token:${{ steps.app-token.outputs.token }}@github.com".insteadOf ssh://git@github.com
-          if [ -f "poetry.lock" ]
-          then
-            echo " poetry.lock found "
-            python${{ env.BUILD_PYTHON_VERSION }} -m pip install poetry==${{ env.POETRY_VERSION }} poetry-plugin-export==${{ env.POETRY_EXPORT_PLUGIN_VERSION }}
-            poetry export --without-hashes -o requirements.txt
-            if [ "$(grep -cve '^\s*$' requirements.txt)" -ne 0 ]
-            then
-                echo "Prod dependencies were found, creating package/lib folder"
-                mkdir -p package/lib || true
-                mv requirements.txt package/lib
-            else
-                echo "No prod dependencies were found"
-                rm requirements.txt
-            fi
-          fi
-      - name: Setup UCC
-        run: |
-          if [ -f "dev_deps/requirements_ucc.txt" ]; then
-            echo "Found requirements_ucc.txt. Installing UCC dependencies in an isolated environment"
-            python${{ env.BUILD_PYTHON_VERSION }} -m venv ~/.ucc_venv
-            ~/.ucc_venv/bin/python${{ env.BUILD_PYTHON_VERSION }} -m pip install -r dev_deps/requirements_ucc.txt
-            export UCC_GEN="$HOME/.ucc_venv/bin/ucc-gen"
-
-            if [ ! -f "$UCC_GEN" ]; then
-              echo "ucc-gen not found after installing requirements from dev_deps/requirements_ucc.txt"
-              exit 1
-            fi
-
-            echo "UCC_GEN=$UCC_GEN" >> "$GITHUB_ENV"
-
-            UCC_BUILD_HELP="$("$UCC_GEN" build --help 2>&1)"
-            if [[ "$UCC_BUILD_HELP" == *"--pip-version"* ]] && python${{ env.BUILD_PYTHON_VERSION }} -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'; then
-              if python${{ env.BUILD_PYTHON_VERSION }} -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'; then
-                UCC_PIP_VERSION="26.2.2"
-              else
-                UCC_PIP_VERSION="26.0.1"
-              fi
-              echo "UCC_PIP_VERSION=$UCC_PIP_VERSION" >> "$GITHUB_ENV"
-              echo "UCC_SUPPORTS_PIP_VERSION=true" >> "$GITHUB_ENV"
-              echo "Installed UCC supports --pip-version; pinning pip to $UCC_PIP_VERSION for this Python version"
-            elif [[ "$UCC_BUILD_HELP" == *"--pip-version"* ]]; then
-              echo "UCC_SUPPORTS_PIP_VERSION=false" >> "$GITHUB_ENV"
-              echo "Skipping the pip pin because pip 26.x requires Python 3.9 or newer"
-            else
-              echo "UCC_SUPPORTS_PIP_VERSION=false" >> "$GITHUB_ENV"
-              echo "Installed UCC does not support --pip-version; preserving its existing build behavior"
-            fi
-          else
-            echo "No UCC requirements file found, skipping UCC setup"
-            echo "Create a dev_deps/requirements_ucc.txt file and place UCC requirement there, to avoid dependency conflicts"
-            exit 1
-          fi
-      - name: Download THIRDPARTY
-        if: github.event_name != 'pull_request' && github.event_name != 'schedule'
-        uses: actions/download-artifact@v8
-        with:
-          name: THIRDPARTY
-      - name: Download THIRDPARTY (Optional for PR and schedule)
-        if: github.event_name == 'pull_request' || github.event_name == 'schedule'
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          name: THIRDPARTY
-      - name: Update Notices
-        run: |
-          cp -f THIRDPARTY package/THIRDPARTY || echo "THIRDPARTY file not found (allowed for PR and schedule)"
-      - name: Build Package
-        id: uccgen
-        run: |
-          if [ "${UCC_SUPPORTS_PIP_VERSION:-false}" = "true" ]; then
-            "${UCC_GEN:-ucc-gen}" build --pip-version "${UCC_PIP_VERSION}" --ta-version 0.0.${{ github.run_id }}
-          else
-            "${UCC_GEN:-ucc-gen}" build --ta-version 0.0.${{ github.run_id }}
-          fi
-          if [ -f package.json ]
-          then
-            yarn
-            yarn version --new-version 0.0.${{ github.run_id }} --no-git-tag-version
-            yarn run build
-          fi
-          echo "OUTPUT=output/$(ls output/)" >> "$GITHUB_OUTPUT"
-      - name: Slim Package
-        id: slim
-        run: |
-          pip install splunk-packaging-toolkit==1.2.4
-          INPUT_SOURCE=${{ steps.uccgen.outputs.OUTPUT }}
-          SOURCE_REGEX='^.*/$'
-          if [[ $INPUT_SOURCE =~ $SOURCE_REGEX ]];then
-            echo Removing trailing / from INPUT_SOURCE slim is picky
-            INPUT_SOURCE=$(echo $INPUT_SOURCE | sed 's/\(.*\)\//\1/')
-          fi
-          slim generate-manifest "${INPUT_SOURCE}" --update >/tmp/app.manifest   || true
-          cp /tmp/app.manifest "${INPUT_SOURCE}"/app.manifest
-          mkdir -p build/package/splunkbase
-          slim package -o build/package/splunkbase "${INPUT_SOURCE}"
-          slim validate build/package/splunkbase/*
-        if: always()
 
   appinspect:
     name: quality-appinspect-${{ matrix.tags }}
@@ -1300,8 +1114,8 @@ jobs:
           - "self-service"
           - "manual"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.1
         with:
           name: package-splunkbase
           path: build/package/
@@ -1313,13 +1127,13 @@ jobs:
           result_file: appinspect_result_${{ matrix.tags }}.json
       - name: upload-appinspect-report
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         with:
           name: appinspect_${{ matrix.tags }}_checks.json
           path: appinspect_result_${{ matrix.tags }}.json
       - name: upload-markdown
         if: matrix.tags == 'manual'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         with:
           name: check_markdown
           path: |
@@ -1339,8 +1153,8 @@ jobs:
         tags:
           - "cloud"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.1
         with:
           name: package-splunkbase
           path: build/package
@@ -1351,57 +1165,94 @@ jobs:
           password: ${{ secrets.SPL_COM_PASSWORD }}
           app_path: build/package/
           included_tags: ${{ matrix.tags }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: always()
         with:
           name: appinspect-api-html-report-${{ matrix.tags }}
           path: AppInspect_response.html
+
+  prepare-ta-validator-exceptions:
+    if: ${{ github.event_name == 'pull_request' && needs.setup-workflow.outputs.execute-gs-scorecard == 'true' }}
+    needs:
+      - setup-workflow
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/create-github-app-token@v3.2.0
+        id: app-token
+        with:
+          client-id: ${{ secrets.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          permission-issues: write
+          permission-pull-requests: write
+      - name: Prepare TA Validator exception input
+        uses: splunk/addonfactory-workflow-addon-release/.github/actions/prepare-ta-validator-exceptions@e884eeb2a88a13245dffc6aa67a5044064dc9a13
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          repository: ${{ github.repository }}
+          pull_request_number: ${{ github.event.pull_request.number }}
+          comment_author: ${{ steps.app-token.outputs.app-slug }}[bot]
+          output_path: ${{ runner.temp }}/ta-validator-comment-exceptions.yaml
+      - name: Build effective TA Validator exception file
+        id: merge-ta-validator-exceptions
+        uses: splunk/addonfactory-workflow-addon-release/.github/actions/run-ta-validator@e884eeb2a88a13245dffc6aa67a5044064dc9a13
+        with:
+          image: 956110764581.dkr.ecr.us-west-2.amazonaws.com/ta-automation/gs-scorecard:${{ env.GS_IMAGE_VERSION }}
+          mode: merge
+          aws-access-key-id: ${{ secrets.GSSA_AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.GSSA_AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-west-2
+      - name: Upload effective TA Validator exception file
+        if: ${{ steps.merge-ta-validator-exceptions.outcome == 'success' }}
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: ta-validator-exceptions
+          path: ${{ runner.temp }}/.ta-validator-exceptions.yaml
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 1
 
   run-gs-scorecard:
     name: quality-gs-scorecard
     needs:
       - build
       - setup-workflow
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.setup-workflow.outputs.execute-gs-scorecard == 'true' }}
+      - prepare-ta-validator-exceptions
+    if: >-
+      ${{ !cancelled()
+          && needs.build.result == 'success'
+          && needs.setup-workflow.outputs.execute-gs-scorecard == 'true'
+          && (github.event_name != 'pull_request'
+              || needs.prepare-ta-validator-exceptions.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/create-github-app-token@v3
+      - uses: actions/create-github-app-token@v3.2.0
         id: app-token
         with:
           client-id: ${{ secrets.GH_APP_CLIENT_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-      - uses: actions/checkout@v7
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
+      - name: Download effective TA Validator exception file
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/download-artifact@v8.0.1
         with:
-          aws-access-key-id: ${{ secrets.GSSA_AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.GSSA_AWS_SECRET_ACCESS_KEY }}
-          aws-region: us-west-2
-      - name: Login to Amazon ECR
-        uses: aws-actions/amazon-ecr-login@v2
-      - name: Pull GS Scorecard image
-        run: docker pull 956110764581.dkr.ecr.us-west-2.amazonaws.com/ta-automation/gs-scorecard:${{ env.GS_IMAGE_VERSION }}
-      - name: Run GS Scorecard
+          name: ta-validator-exceptions
+          path: ${{ runner.temp }}
+      - name: Run TA Validator
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_USERNAME: ${{ secrets.SA_GH_USER_NAME }}
           APPINSPECT_USER: ${{ secrets.SPL_COM_USER }}
           APPINSPECT_PASS: ${{ secrets.SPL_COM_PASSWORD }}
-        run: |
-          docker run --rm \
-            -e GITHUB_TOKEN \
-            -e GITHUB_USERNAME \
-            -e AWS_ACCESS_KEY_ID="${{ secrets.GSSA_AWS_ACCESS_KEY_ID }}" \
-            -e AWS_SECRET_ACCESS_KEY="${{ secrets.GSSA_AWS_SECRET_ACCESS_KEY }}" \
-            -e AWS_DEFAULT_REGION="us-west-2" \
-            -e APPINSPECT_USER \
-            -e APPINSPECT_PASS \
-            -e GS_VERSION="${{ env.GS_VERSION }}" \
-            -v "$(pwd)":/addon \
-            956110764581.dkr.ecr.us-west-2.amazonaws.com/ta-automation/gs-scorecard:"${{ env.GS_IMAGE_VERSION }}"
+        uses: splunk/addonfactory-workflow-addon-release/.github/actions/run-ta-validator@e884eeb2a88a13245dffc6aa67a5044064dc9a13
+        with:
+          image: 956110764581.dkr.ecr.us-west-2.amazonaws.com/ta-automation/gs-scorecard:${{ env.GS_IMAGE_VERSION }}
+          mode: evaluate
+          aws-access-key-id: ${{ secrets.GSSA_AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.GSSA_AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-west-2
       - name: Upload GS Scorecard report
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         with:
           name: gs-scorecard-report
           path: ./gs_scorecard.json
@@ -1445,13 +1296,13 @@ jobs:
     env:
       BUILD_NAME: ${{ needs.build.outputs.buildname }}
     steps:
-      - uses: actions/create-github-app-token@v3
+      - uses: actions/create-github-app-token@v3.2.0
         id: app-token
         with:
           client-id: ${{ secrets.GH_APP_CLIENT_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
           token: ${{ steps.app-token.outputs.token }}
@@ -1489,21 +1340,21 @@ jobs:
           echo "spl-host-suffix=wfe.splgdi.com"
           echo "k8s-manifests-branch=${{ inputs.k8s-manifests-branch }}"
           } >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8.0.1
         if: ${{ needs.setup-workflow.outputs.has-ucc_modinput-tests == 'true' }}
         id: download-openapi
         with:
           name: artifact-openapi
           path: ${{ github.workspace }}
       - name: Setup python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v6.3.0
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: ${{ env.TEST_PYTHON_VERSION }}
       - name: setup-poetry
         id: setup-poetry
         shell: bash
         run: |
-          python${{ env.PYTHON_VERSION }} -m pip install poetry==${{ env.POETRY_VERSION }}
+          python${{ env.TEST_PYTHON_VERSION }} -m pip install poetry==${{ env.POETRY_VERSION }}
           export POETRY_REPOSITORIES_SPLUNK_ADD_ON_UCC_MODINPUT_TEST_URL=https://github.com/splunk/addonfactory-ucc-test.git
           export POETRY_HTTP_BASIC_SPLUNK_ADD_ON_UCC_MODINPUT_TEST_USERNAME=${{ secrets.SA_GH_USER_NAME }}
           export POETRY_HTTP_BASIC_SPLUNK_ADD_ON_UCC_MODINPUT_TEST_PASSWORD=${{ steps.app-token.outputs.token }}
@@ -1515,8 +1366,8 @@ jobs:
         env:
           PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
         run: |
-          python${{ env.PYTHON_VERSION }} -m venv ~/.dev_venv
-          ~/.dev_venv/bin/python${{ env.PYTHON_VERSION }} -m pip install -r dev_deps/requirements_dev.txt
+          python${{ env.TEST_PYTHON_VERSION }} -m venv ~/.dev_venv
+          ~/.dev_venv/bin/python${{ env.TEST_PYTHON_VERSION }} -m pip install -r dev_deps/requirements_dev.txt
           if [ -f "tests/ucc_modinput_functional/tmp/openapi.json" ]; then
             ~/.dev_venv/bin/ucc-test-modinput gen -o tests/ucc_modinput_functional/tmp/openapi.json -t ${{ steps.download-openapi.outputs.download-path }}/tmp/
           else
@@ -1529,11 +1380,11 @@ jobs:
           AWS_DEFAULT_REGION: ${{ secrets.AWS_DEFAULT_REGION }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
         run: |
-          python${{ env.PYTHON_VERSION }} -m venv ~/.dev_venv
+          python${{ env.TEST_PYTHON_VERSION }} -m venv ~/.dev_venv
           echo "Found requirements_dev.txt. Installing dev dependencies in an isolated environment"
-          ~/.dev_venv/bin/python${{ env.PYTHON_VERSION }} -m pip install -r dev_deps/requirements_dev.txt
+          ~/.dev_venv/bin/python${{ env.TEST_PYTHON_VERSION }} -m pip install -r dev_deps/requirements_dev.txt
           libs_archive=libs_$(basename "$BUILD_NAME" .spl).tgz
-          cp -r ~/.dev_venv/lib/python${{ env.PYTHON_VERSION }}/site-packages/ libs/
+          cp -r ~/.dev_venv/lib/python${{ env.TEST_PYTHON_VERSION }}/site-packages/ libs/
           tar -czf "$libs_archive" libs
           aws s3 cp "$libs_archive" "s3://${{ needs.setup-workflow.outputs.s3_bucket_k8s }}/ta-apps/$libs_archive" --only-show-errors
       - name: upload-swagger-artifacts-to-s3
@@ -1579,7 +1430,7 @@ jobs:
       statuses: read
       checks: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
       - name: capture start time
@@ -1587,7 +1438,7 @@ jobs:
         run: |
           echo "start_time=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -1626,7 +1477,7 @@ jobs:
           sc4s-version: ${{ matrix.sc4s.version }}
           sc4s-docker-registry: ${{ matrix.sc4s.docker_registry }}
           k8s-manifests-branch: ${{ needs.setup.outputs.k8s-manifests-branch }}
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: ${{ env.TEST_PYTHON_VERSION }}
           server-conf-python-version: ''
       - name: Read secrets from AWS Secrets Manager again into environment variables in case credential rotation
         id: update-argo-token
@@ -1732,13 +1583,13 @@ jobs:
           echo "pulling logs"
           mkdir -p ${{ needs.setup.outputs.directory-path }}/argo-logs
           aws s3 cp s3://${{ needs.setup.outputs.s3-bucket }}/workflows/${WORKFLOW_NAME}/ ${{ needs.setup.outputs.directory-path }}/argo-logs/ --recursive
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() && steps.check-workflow-status.outputs.workflow-status != 'Succeeded' }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} tests artifacts
           path: |
             ${{ needs.setup.outputs.directory-path }}/test-results
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() && steps.check-workflow-status.outputs.workflow-status != 'Succeeded' }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} tests logs
@@ -1760,7 +1611,7 @@ jobs:
       statuses: read
       checks: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
       - name: configure git # This step configures git to omit "dubious git ownership error" in later test-reporter stage
@@ -1783,7 +1634,7 @@ jobs:
           path: "test-results/*.xml"
           reporter: java-junit
           use-actions-summary: false
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: spl2 test results
@@ -1821,7 +1672,7 @@ jobs:
       statuses: read
       checks: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
       - name: configure git # This step configures git to omit "dubious git ownership error" in later test-reporter stage
@@ -1836,7 +1687,7 @@ jobs:
         run: |
           echo "start_time=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -1876,7 +1727,7 @@ jobs:
           sc4s-version: ${{ matrix.sc4s.version }}
           sc4s-docker-registry: ${{ matrix.sc4s.docker_registry }}
           k8s-manifests-branch: ${{ needs.setup.outputs.k8s-manifests-branch }}
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: ${{ env.TEST_PYTHON_VERSION }}
           server-conf-python-version: ''
       - name: Read secrets from AWS Secrets Manager again into environment variables in case credential rotation
         id: update-argo-token
@@ -1975,20 +1826,20 @@ jobs:
           echo "pulling logs"
           mkdir -p ${{ needs.setup.outputs.directory-path }}/argo-logs
           aws s3 cp s3://${{ needs.setup.outputs.s3-bucket }}/workflows/${WORKFLOW_NAME}/ ${{ needs.setup.outputs.directory-path }}/argo-logs/ --recursive
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} tests artifacts
           path: |
             ${{ needs.setup.outputs.directory-path }}/test-results
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} tests logs
           path: |
             ${{ needs.setup.outputs.directory-path }}/argo-logs
       - name: Upload cim-compliance-report for ${{ matrix.splunk.version }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         if: ${{ matrix.splunk.islatest == true }}
         with:
           name: cim-compliance-report
@@ -2022,7 +1873,7 @@ jobs:
             exit 1
           fi
       - name: Upload-artifact-for-github-summary
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: summary-ko-${{ matrix.splunk.version }}-${{ secrets.OTHER_TA_REQUIRED_CONFIGS }}
@@ -2032,7 +1883,7 @@ jobs:
         run: |
           echo "pulling diag"
           aws s3 cp s3://${{ needs.setup.outputs.s3-bucket }}/diag-${{ steps.create-job-name.outputs.job-name }}/diag-${{ steps.create-job-name.outputs.job-name }}.tgz ${{ needs.setup.outputs.directory-path }}/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ failure() && steps.test_report.outputs.conclusion == 'failure' }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} tests diag
@@ -2045,7 +1896,7 @@ jobs:
     if: ${{ !cancelled() && needs.run-knowledge-tests.result != 'skipped' }}
     steps:
       - name: Download all summaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.1
         with:
           pattern: summary-ko*
           path: summaries
@@ -2053,7 +1904,8 @@ jobs:
         run: |
           echo "| Job | Total Tests | Passed Tests | Failed Tests | Errored Tests | Skipped Tests | Report Link" >> "$GITHUB_STEP_SUMMARY"
           echo "| ---------- | ----------- | ------ | ------ | ------ | ------- | ------ |" >> "$GITHUB_STEP_SUMMARY"
-          summary_files=$(find summaries -type f -name job_summary.txt -print | sort)
+          summary_files=$(find summaries -maxdepth 2 -type f -name job_summary.txt \
+            \( -path 'summaries/job_summary.txt' -o -path 'summaries/summary-ko*/job_summary.txt' \) -print | sort)
           if [[ -z "$summary_files" ]]; then
             echo "::error::No knowledge-test summary artifacts were downloaded"
             exit 1
@@ -2061,7 +1913,7 @@ jobs:
           while IFS= read -r file; do
             cat "$file" >> "$GITHUB_STEP_SUMMARY"
           done <<< "$summary_files"
-      - uses: geekyeggo/delete-artifact@v6
+      - uses: geekyeggo/delete-artifact@v6.0.0
         with:
           name: |
             summary-ko*
@@ -2101,7 +1953,7 @@ jobs:
       statuses: read
       checks: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
       - name: configure git # This step configures git to omit "dubious git ownership error" in later test-reporter stage
@@ -2116,7 +1968,7 @@ jobs:
         run: |
           echo "start_time=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -2169,7 +2021,7 @@ jobs:
           sc4s-version: "No"
           k8s-manifests-branch: ${{ needs.setup.outputs.k8s-manifests-branch }}
           test-browser: ${{ env.TEST_BROWSER }}
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: ${{ env.TEST_PYTHON_VERSION }}
           server-conf-python-version: ''
       - name: Read secrets from AWS Secrets Manager again into environment variables in case credential rotation
         id: update-argo-token
@@ -2268,13 +2120,13 @@ jobs:
           echo "pulling logs"
           mkdir -p ${{ needs.setup.outputs.directory-path }}/argo-logs
           aws s3 cp s3://${{ needs.setup.outputs.s3-bucket }}/workflows/${WORKFLOW_NAME}/ ${{ needs.setup.outputs.directory-path }}/argo-logs/ --recursive
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} ${{ matrix.browser }} ${{ matrix.vendor-version.image }} ${{ matrix.marker }} tests artifacts
           path: |
             ${{ needs.setup.outputs.directory-path }}/test-results
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} ${{ matrix.browser }} ${{ matrix.vendor-version.image }} ${{ matrix.marker }} tests logs
@@ -2308,7 +2160,7 @@ jobs:
             exit 1
           fi
       - name: Upload-artifact-for-github-summary
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: summary-${{ env.TEST_TYPE }}-${{ matrix.splunk.version }}-${{ secrets.OTHER_TA_REQUIRED_CONFIGS }}-${{ matrix.browser }}-${{ matrix.vendor-version.image }}-${{ matrix.marker }}-artifact
@@ -2318,7 +2170,7 @@ jobs:
         run: |
           echo "pulling diag"
           aws s3 cp s3://${{ needs.setup.outputs.s3-bucket }}/diag-${{ steps.create-job-name.outputs.job-name }}/diag-${{ steps.create-job-name.outputs.job-name }}.tgz ${{ needs.setup.outputs.directory-path }}/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ failure() && steps.test_report.outputs.conclusion == 'failure' }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} ${{ matrix.browser }} ${{ matrix.vendor-version.image }} ${{ matrix.marker }} tests diag
@@ -2331,7 +2183,7 @@ jobs:
     if: ${{ !cancelled() && needs.run-ui-tests.result != 'skipped' }}
     steps:
       - name: Download all summaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.1
         with:
           pattern: summary-ui*
           path: summaries
@@ -2339,7 +2191,8 @@ jobs:
         run: |
           echo "| Job | Total Tests | Passed Tests | Failed Tests | Errored Tests | Skipped Tests | Report Link" >> "$GITHUB_STEP_SUMMARY"
           echo "| ---------- | ----------- | ------ | ------ | ------ | ------- | ------ |" >> "$GITHUB_STEP_SUMMARY"
-          summary_files=$(find summaries -type f -name job_summary.txt -print | sort)
+          summary_files=$(find summaries -maxdepth 2 -type f -name job_summary.txt \
+            \( -path 'summaries/job_summary.txt' -o -path 'summaries/summary-ui*/job_summary.txt' \) -print | sort)
           if [[ -z "$summary_files" ]]; then
             echo "::error::No UI-test summary artifacts were downloaded"
             exit 1
@@ -2347,7 +2200,7 @@ jobs:
           while IFS= read -r file; do
             cat "$file" >> "$GITHUB_STEP_SUMMARY"
           done <<< "$summary_files"
-      - uses: geekyeggo/delete-artifact@v6
+      - uses: geekyeggo/delete-artifact@v6.0.0
         with:
           name: |
             summary-ui*
@@ -2386,7 +2239,7 @@ jobs:
       statuses: read
       checks: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
       - name: configure git # This step configures git to omit "dubious git ownership error" in later test-reporter stage
@@ -2401,7 +2254,7 @@ jobs:
         run: |
           echo "start_time=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -2453,7 +2306,7 @@ jobs:
           vendor-version: ${{ matrix.vendor-version.image }}
           sc4s-version: "No"
           k8s-manifests-branch: ${{ needs.setup.outputs.k8s-manifests-branch }}
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: ${{ env.TEST_PYTHON_VERSION }}
           server-conf-python-version: ${{ matrix.splunk.serverConfPythonVersion || '' }}
       - name: Read secrets from AWS Secrets Manager again into environment variables in case credential rotation
         id: update-argo-token
@@ -2552,13 +2405,13 @@ jobs:
           echo "pulling logs"
           mkdir -p ${{ needs.setup.outputs.directory-path }}/argo-logs
           aws s3 cp s3://${{ needs.setup.outputs.s3-bucket }}/workflows/${WORKFLOW_NAME}/ ${{ needs.setup.outputs.directory-path }}/argo-logs/ --recursive
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ matrix.splunk.serverConfPythonVersion || 'default' }} ${{ env.TEST_TYPE }} ${{ matrix.vendor-version.image }} ${{ matrix.marker }} tests artifacts
           path: |
             ${{ needs.setup.outputs.directory-path }}/test-results
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ matrix.splunk.serverConfPythonVersion || 'default' }} ${{ env.TEST_TYPE }} ${{ matrix.vendor-version.image }} ${{ matrix.marker }} tests logs
@@ -2592,7 +2445,7 @@ jobs:
             exit 1
           fi
       - name: Upload-artifact-for-github-summary
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: summary-${{ env.TEST_TYPE }}-${{ matrix.splunk.version }}-${{ secrets.OTHER_TA_REQUIRED_CONFIGS }}-${{ matrix.splunk.serverConfPythonVersion || 'default' }}-${{ matrix.vendor-version.image }}-${{ matrix.marker }}-artifact
@@ -2602,7 +2455,7 @@ jobs:
         run: |
           echo "pulling diag"
           aws s3 cp s3://${{ needs.setup.outputs.s3-bucket }}/diag-${{ steps.create-job-name.outputs.job-name }}/diag-${{ steps.create-job-name.outputs.job-name }}.tgz ${{ needs.setup.outputs.directory-path }}/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ failure() && steps.test_report.outputs.conclusion == 'failure' }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ matrix.splunk.serverConfPythonVersion || 'default' }} ${{ env.TEST_TYPE }} ${{ matrix.vendor-version.image }} ${{ matrix.marker }} tests diag
@@ -2615,7 +2468,7 @@ jobs:
     if: ${{ !cancelled() && needs.run-modinput-tests.result != 'skipped' }}
     steps:
       - name: Download all summaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.1
         with:
           pattern: summary-modinput*
           path: summaries
@@ -2623,7 +2476,8 @@ jobs:
         run: |
           echo "| Job | Total Tests | Passed Tests | Failed Tests | Errored Tests | Skipped Tests | Report Link" >> "$GITHUB_STEP_SUMMARY"
           echo "| ---------- | ----------- | ------ | ------ | ------ | ------- | ------ |" >> "$GITHUB_STEP_SUMMARY"
-          summary_files=$(find summaries -type f -name job_summary.txt -print | sort)
+          summary_files=$(find summaries -maxdepth 2 -type f -name job_summary.txt \
+            \( -path 'summaries/job_summary.txt' -o -path 'summaries/summary-modinput*/job_summary.txt' \) -print | sort)
           if [[ -z "$summary_files" ]]; then
             echo "::error::No modinput-test summary artifacts were downloaded"
             exit 1
@@ -2631,7 +2485,7 @@ jobs:
           while IFS= read -r file; do
             cat "$file" >> "$GITHUB_STEP_SUMMARY"
           done <<< "$summary_files"
-      - uses: geekyeggo/delete-artifact@v6
+      - uses: geekyeggo/delete-artifact@v6.0.0
         with:
           name: |
             summary-modinput*
@@ -2669,7 +2523,7 @@ jobs:
       statuses: read
       checks: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
       - name: configure git # This step configures git to omit "dubious git ownership error" in later test-reporter stage
@@ -2684,7 +2538,7 @@ jobs:
         run: |
           echo "start_time=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -2736,7 +2590,7 @@ jobs:
           vendor-version: ${{ matrix.vendor-version.image }}
           sc4s-version: "No"
           k8s-manifests-branch: ${{ needs.setup.outputs.k8s-manifests-branch }}
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: ${{ env.TEST_PYTHON_VERSION }}
           server-conf-python-version: ${{ matrix.splunk.serverConfPythonVersion || '' }}
       - name: Read secrets from AWS Secrets Manager again into environment variables in case credential rotation
         id: update-argo-token
@@ -2835,13 +2689,13 @@ jobs:
           echo "pulling logs"
           mkdir -p ${{ needs.setup.outputs.directory-path }}/argo-logs
           aws s3 cp s3://${{ needs.setup.outputs.s3-bucket }}/workflows/${WORKFLOW_NAME}/ ${{ needs.setup.outputs.directory-path }}/argo-logs/ --recursive
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ matrix.splunk.serverConfPythonVersion || 'default' }} ${{ env.TEST_TYPE }} ${{ matrix.vendor-version.image }} ${{ matrix.marker }} tests artifacts
           path: |
             ${{ needs.setup.outputs.directory-path }}/test-results
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ matrix.splunk.serverConfPythonVersion || 'default' }} ${{ env.TEST_TYPE }} ${{ matrix.vendor-version.image }} ${{ matrix.marker }} tests logs
@@ -2875,7 +2729,7 @@ jobs:
             exit 1
           fi
       - name: Upload-artifact-for-github-summary
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: summary-${{ env.TEST_TYPE }}-${{ matrix.splunk.version }}-${{ secrets.OTHER_TA_REQUIRED_CONFIGS }}-${{ matrix.splunk.serverConfPythonVersion || 'default' }}-${{ matrix.vendor-version.image }}-${{ matrix.marker }}-artifact
@@ -2885,7 +2739,7 @@ jobs:
         run: |
           echo "pulling diag"
           aws s3 cp s3://${{ needs.setup.outputs.s3-bucket }}/diag-${{ steps.create-job-name.outputs.job-name }}/diag-${{ steps.create-job-name.outputs.job-name }}.tgz ${{ needs.setup.outputs.directory-path }}/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ failure() && steps.test_report.outputs.conclusion == 'failure' }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ matrix.splunk.serverConfPythonVersion || 'default' }} ${{ env.TEST_TYPE }} ${{ matrix.vendor-version.image }} ${{ matrix.marker }} tests diag
@@ -2898,7 +2752,7 @@ jobs:
     if: ${{ !cancelled() && needs.run-ucc-modinput-tests.result != 'skipped' }}
     steps:
       - name: Download all summaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.1
         with:
           pattern: summary-ucc_modinput*
           path: summaries
@@ -2906,7 +2760,8 @@ jobs:
         run: |
           echo "| Job | Total Tests | Passed Tests | Failed Tests | Errored Tests | Skipped Tests | Report Link" >> "$GITHUB_STEP_SUMMARY"
           echo "| ---------- | ----------- | ------ | ------ | ------ | ------- | ------ |" >> "$GITHUB_STEP_SUMMARY"
-          summary_files=$(find summaries -type f -name job_summary.txt -print | sort)
+          summary_files=$(find summaries -maxdepth 2 -type f -name job_summary.txt \
+            \( -path 'summaries/job_summary.txt' -o -path 'summaries/summary-ucc_modinput*/job_summary.txt' \) -print | sort)
           if [[ -z "$summary_files" ]]; then
             echo "::error::No UCC modinput-test summary artifacts were downloaded"
             exit 1
@@ -2914,7 +2769,7 @@ jobs:
           while IFS= read -r file; do
             cat "$file" >> "$GITHUB_STEP_SUMMARY"
           done <<< "$summary_files"
-      - uses: geekyeggo/delete-artifact@v6
+      - uses: geekyeggo/delete-artifact@v6.0.0
         with:
           name: |
             summary-ucc_modinput*
@@ -2952,7 +2807,7 @@ jobs:
       statuses: read
       checks: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
       - name: configure git # This step configures git to omit "dubious git ownership error" in later test-reporter stage
@@ -2967,7 +2822,7 @@ jobs:
         run: |
           echo "start_time=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -3008,7 +2863,7 @@ jobs:
           sc4s-version: "No"
           k8s-manifests-branch: ${{ needs.setup.outputs.k8s-manifests-branch }}
           ta-upgrade-version: ${{ matrix.ta-version-from-upgrade }}
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: ${{ env.TEST_PYTHON_VERSION }}
           server-conf-python-version: ''
       - name: Read secrets from AWS Secrets Manager again into environment variables in case credential rotation
         id: update-argo-token
@@ -3107,13 +2962,13 @@ jobs:
           echo "pulling logs"
           mkdir -p ${{ needs.setup.outputs.directory-path }}/argo-logs
           aws s3 cp s3://${{ needs.setup.outputs.s3-bucket }}/${WORKFLOW_NAME}/ ${{ needs.setup.outputs.directory-path }}/argo-logs/ --recursive
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} ${{ matrix.vendor-version.image }} ${{ matrix.ta-version-from-upgrade }} tests artifacts
           path: |
             ${{ needs.setup.outputs.directory-path }}/test-results
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} ${{ matrix.vendor-version.image }} ${{ matrix.ta-version-from-upgrade }} tests logs
@@ -3147,7 +3002,7 @@ jobs:
             exit 1
           fi
       - name: Upload-artifact-for-github-summary
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: summary-${{ env.TEST_TYPE }}-${{ matrix.splunk.version }}-${{ secrets.OTHER_TA_REQUIRED_CONFIGS }}-${{ matrix.vendor-version.image }}-${{ matrix.ta-version-from-upgrade }}-artifact
@@ -3157,7 +3012,7 @@ jobs:
         run: |
           echo "pulling diag"
           aws s3 cp s3://${{ needs.setup.outputs.s3-bucket }}/diag-${{ steps.create-job-name.outputs.job-name }}/diag-${{ steps.create-job-name.outputs.job-name }}.tgz ${{ needs.setup.outputs.directory-path }}/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ failure() && steps.test_report.outputs.conclusion == 'failure' }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} ${{ matrix.vendor-version.image }} tests diag
@@ -3170,7 +3025,7 @@ jobs:
     if: ${{ !cancelled() && needs.run-upgrade-tests.result != 'skipped' }}
     steps:
       - name: Download all summaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.1
         with:
           pattern: summary-upgrade*
           path: summaries
@@ -3178,7 +3033,8 @@ jobs:
         run: |
           echo "| Job | Total Tests | Passed Tests | Failed Tests | Errored Tests | Skipped Tests | Report Link" >> "$GITHUB_STEP_SUMMARY"
           echo "| ---------- | ----------- | ------ | ------ | ------ | ------- | ------ |" >> "$GITHUB_STEP_SUMMARY"
-          summary_files=$(find summaries -type f -name job_summary.txt -print | sort)
+          summary_files=$(find summaries -maxdepth 2 -type f -name job_summary.txt \
+            \( -path 'summaries/job_summary.txt' -o -path 'summaries/summary-upgrade*/job_summary.txt' \) -print | sort)
           if [[ -z "$summary_files" ]]; then
             echo "::error::No upgrade-test summary artifacts were downloaded"
             exit 1
@@ -3186,7 +3042,7 @@ jobs:
           while IFS= read -r file; do
             cat "$file" >> "$GITHUB_STEP_SUMMARY"
           done <<< "$summary_files"
-      - uses: geekyeggo/delete-artifact@v6
+      - uses: geekyeggo/delete-artifact@v6.0.0
         with:
           name: |
             summary-upgrade*
@@ -3222,7 +3078,7 @@ jobs:
       statuses: read
       checks: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
       - name: configure git # This step configures git to omit "dubious git ownership error" in later test-reporter stage
@@ -3237,7 +3093,7 @@ jobs:
         run: |
           echo "start_time=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -3291,7 +3147,7 @@ jobs:
           os-name: ${{ steps.os-name-version.outputs.os-name }}
           os-version: ${{ steps.os-name-version.outputs.os-version }}
           k8s-manifests-branch: ${{ needs.setup.outputs.k8s-manifests-branch }}
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: ${{ env.TEST_PYTHON_VERSION }}
           server-conf-python-version: ''
       - name: calculate timeout
         id: calculate-timeout
@@ -3384,13 +3240,13 @@ jobs:
           echo "pulling logs"
           mkdir -p ${{ needs.setup.outputs.directory-path }}/argo-logs
           aws s3 cp s3://${{ needs.setup.outputs.s3-bucket }}/workflows/${WORKFLOW_NAME}/ ${{ needs.setup.outputs.directory-path }}/argo-logs/ --recursive
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} ${{ steps.os-name-version.outputs.os-name }} ${{ steps.os-name-version.outputs.os-version }} tests artifacts
           path: |
             ${{ needs.setup.outputs.directory-path }}/test-results
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} ${{ steps.os-name-version.outputs.os-name }} ${{ steps.os-name-version.outputs.os-version }} tests logs
@@ -3424,7 +3280,7 @@ jobs:
               exit 1
           fi
       - name: Upload-artifact-for-github-summary
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: summary-${{ env.TEST_TYPE }}-${{ matrix.splunk.version }}-${{ secrets.OTHER_TA_REQUIRED_CONFIGS }}-${{ steps.os-name-version.outputs.os-name }}-${{ steps.os-name-version.outputs.os-version }}
@@ -3434,7 +3290,7 @@ jobs:
         run: |
           echo "pulling diag"
           aws s3 cp s3://${{ needs.setup.outputs.s3-bucket }}/diag-${{ steps.create-job-name.outputs.job-name }}/diag-${{ steps.create-job-name.outputs.job-name }}.tgz ${{ needs.setup.outputs.directory-path }}/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ failure() && steps.test_report.outputs.conclusion == 'failure' }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} ${{ steps.os-name-version.outputs.os-name }} ${{ steps.os-name-version.outputs.os-version }} tests diag
@@ -3447,7 +3303,7 @@ jobs:
     if: ${{ !cancelled() && needs.run-scripted-input-tests-full-matrix.result != 'skipped' }}
     steps:
       - name: Download all summaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.1
         with:
           pattern: summary-scripted*
           path: summaries
@@ -3455,7 +3311,8 @@ jobs:
         run: |
           echo "| Job | Total Tests | Passed Tests | Failed Tests | Errored Tests | Skipped Tests | Report Link" >> "$GITHUB_STEP_SUMMARY"
           echo "| ---------- | ----------- | ------ | ------ | ------ | ------- | ------ |" >> "$GITHUB_STEP_SUMMARY"
-          summary_files=$(find summaries -type f -name job_summary.txt -print | sort)
+          summary_files=$(find summaries -maxdepth 2 -type f -name job_summary.txt \
+            \( -path 'summaries/job_summary.txt' -o -path 'summaries/summary-scripted*/job_summary.txt' \) -print | sort)
           if [[ -z "$summary_files" ]]; then
             echo "::error::No scripted-input-test summary artifacts were downloaded"
             exit 1
@@ -3463,7 +3320,7 @@ jobs:
           while IFS= read -r file; do
             cat "$file" >> "$GITHUB_STEP_SUMMARY"
           done <<< "$summary_files"
-      - uses: geekyeggo/delete-artifact@v6
+      - uses: geekyeggo/delete-artifact@v6.0.0
         with:
           name: |
             summary-scripted*
@@ -3500,7 +3357,7 @@ jobs:
       statuses: read
       checks: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
       - name: configure git # This step configures git to omit "dubious git ownership error" in later test-reporter stage
@@ -3515,7 +3372,7 @@ jobs:
         run: |
           echo "start_time=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -3552,10 +3409,9 @@ jobs:
           workflow-template-ns: ${{ needs.setup.outputs.argo-namespace }}
           addon-url: ${{ needs.setup.outputs.addon-upload-path }}
           addon-name: ${{ needs.setup.outputs.addon-name }}
-          vendor-version: ${{ matrix.vendor-version.image }}
           sc4s-version: "No"
           k8s-manifests-branch: ${{ needs.setup.outputs.k8s-manifests-branch }}
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: ${{ env.TEST_PYTHON_VERSION }}
           server-conf-python-version: ''
       - name: Read secrets from AWS Secrets Manager again into environment variables in case credential rotation
         id: update-argo-token
@@ -3654,13 +3510,13 @@ jobs:
           echo "pulling logs"
           mkdir -p ${{ needs.setup.outputs.directory-path }}/argo-logs
           aws s3 cp s3://${{ needs.setup.outputs.s3-bucket }}/${WORKFLOW_NAME}/ ${{ needs.setup.outputs.directory-path }}/argo-logs/ --recursive
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} ${{ env.SPL2_TEST_TYPE }} tests artifacts
           path: |
             ${{ needs.setup.outputs.directory-path }}/test-results
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: archive splunk ${{ matrix.splunk.version }}${{ secrets.OTHER_TA_REQUIRED_CONFIGS }} ${{ env.TEST_TYPE }} ${{ env.SPL2_TEST_TYPE }} tests logs
@@ -3694,7 +3550,7 @@ jobs:
             exit 1
           fi
       - name: Upload-artifact-for-github-summary
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: summary-${{ env.TEST_TYPE }}-${{ matrix.splunk.version }}-${{ secrets.OTHER_TA_REQUIRED_CONFIGS }}-${{ env.SPL2_TEST_TYPE }}-artifact
@@ -3706,7 +3562,7 @@ jobs:
     if: ${{ !cancelled() && needs.run-spl2-integration-tests.result != 'skipped' }}
     steps:
       - name: Download all summaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.1
         with:
           pattern: summary-spl2_integration_tests*
           path: summaries
@@ -3714,7 +3570,8 @@ jobs:
         run: |
           echo "| Job | Total Tests | Passed Tests | Failed Tests | Errored Tests | Skipped Tests | Report Link" >> "$GITHUB_STEP_SUMMARY"
           echo "| ---------- | ----------- | ------ | ------ | ------ | ------- | ------ |" >> "$GITHUB_STEP_SUMMARY"
-          summary_files=$(find summaries -type f -name job_summary.txt -print | sort)
+          summary_files=$(find summaries -maxdepth 2 -type f -name job_summary.txt \
+            \( -path 'summaries/job_summary.txt' -o -path 'summaries/summary-spl2_integration_tests*/job_summary.txt' \) -print | sort)
           if [[ -z "$summary_files" ]]; then
             echo "::error::No SPL2 integration-test summary artifacts were downloaded"
             exit 1
@@ -3722,10 +3579,413 @@ jobs:
           while IFS= read -r file; do
             cat "$file" >> "$GITHUB_STEP_SUMMARY"
           done <<< "$summary_files"
-      - uses: geekyeggo/delete-artifact@v6
+      - uses: geekyeggo/delete-artifact@v6.0.0
         with:
           name: |
             summary-spl2_integration_tests*
+
+  plan-rfct:
+    name: plan-rfct
+    # Route RFCT independently of the other CI jobs. The planner validates the
+    # trusted context again before inspecting releases or changed paths.
+    if: >-
+      ${{ !cancelled() && (
+          (github.event_name == 'push' && github.ref == 'refs/heads/main')
+          || (github.event_name == 'pull_request' && github.base_ref == 'main'
+              && !github.event.pull_request.head.repo.fork)) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      decision: ${{ steps.plan.outputs.decision }}
+      status: ${{ steps.plan.outputs.status }}
+      reason: ${{ steps.plan.outputs.reason }}
+      baseline-selection: ${{ steps.plan.outputs.baseline-selection }}
+      changed-paths: ${{ steps.plan.outputs.changed-paths }}
+      baseline-tag: ${{ steps.plan.outputs.baseline-tag }}
+      baseline-version: ${{ steps.plan.outputs.baseline-version }}
+      baseline-commit: ${{ steps.plan.outputs.baseline-commit }}
+      baseline-release-id: ${{ steps.plan.outputs.baseline-release-id }}
+      baseline-asset-id: ${{ steps.plan.outputs.baseline-asset-id }}
+      baseline-asset-name: ${{ steps.plan.outputs.baseline-asset-name }}
+      candidate-source: ${{ steps.plan.outputs.candidate-source }}
+      candidate-commit: ${{ steps.plan.outputs.candidate-commit }}
+    steps:
+      # The planner is loaded from this reviewed workflow repository rather than a
+      # relative path, which would resolve inside the add-on checkout and run
+      # add-on-controlled code. It never checks out the add-on and it skips fork
+      # pull requests before any credential is used.
+      - name: Plan RFCT comparison
+        id: plan
+        uses: splunk/addonfactory-workflow-addon-release/.github/actions/plan-rfct@5ea0ccd81ee6d983fe1162ef02a06f7aeaf1d7be
+        with:
+          repository: ${{ github.repository }}
+          token: ${{ github.token }}
+          event-name: ${{ github.event_name }}
+          base-branch: ${{ github.event_name == 'pull_request' && github.base_ref || github.ref_name }}
+          is-fork: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork || 'false' }}
+          pull-request-base-sha: ${{ github.event.pull_request.base.sha }}
+          pull-request-head-sha: ${{ github.event.pull_request.head.sha }}
+          build-sha: ${{ github.sha }}
+          push-before: ${{ github.event.before }}
+          push-after: ${{ github.event.after }}
+          output-path: ${{ runner.temp }}/rfct-plan.json
+      - name: Upload RFCT plan
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: rfct-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rfct-plan.json
+          retention-days: 7
+      - name: Summarize RFCT plan
+        if: ${{ !cancelled() }}
+        env:
+          RFCT_PLAN_SUMMARY: ${{ steps.plan.outputs.summary-path }}
+        run: cat "$RFCT_PLAN_SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+
+  run-rfct:
+    name: run-rfct
+    needs:
+      - plan-rfct
+      - build
+      - meta
+    # The candidate always comes from this run's successful build.
+    if: >-
+      ${{ !cancelled()
+          && needs.plan-rfct.result == 'success'
+          && needs.plan-rfct.outputs.decision == 'proceed'
+          && needs.meta.result == 'success'
+          && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    container:
+      image: ghcr.io/splunk/workflow-engine-base:4.1.0
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      packages: read
+    env:
+      RFCT_ARTIFACT_NAME: rfct-cim-changes-${{ github.run_id }}-${{ github.run_attempt }}
+    outputs:
+      status: ${{ steps.result.outputs.status }}
+      candidate-version: ${{ steps.result.outputs.candidate-version }}
+      image-digest: ${{ steps.stage-inputs.outputs.image-digest }}
+      artifact-name: ${{ env.RFCT_ARTIFACT_NAME }}
+    steps:
+      - name: Check WFE controller tools
+        run: |
+          set -eu
+          for tool in python3 argo aws jq tar curl bash; do command -v "$tool"; done
+          python3 --version
+          aws --version
+      - name: Resolve RFCT working paths
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/rfct"
+          mkdir -p "$root/output" "$root/baseline" "$root/candidate"
+          {
+            echo "RFCT_ROOT=$root"
+            echo "RFCT_OUTPUT=$root/output"
+            echo "RFCT_SOURCE=$root/source"
+            echo "RFCT_BASELINE_DIR=$root/baseline"
+            echo "RFCT_CANDIDATE_DIR=$root/candidate"
+          } >> "$GITHUB_ENV"
+
+      # Initialized before environment preparation so a failure earlier than the
+      # action invocation still produces uploadable evidence.
+      - name: Initialize RFCT result manifest
+        env:
+          BUILD_SHA: ${{ github.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASELINE_TAG: ${{ needs.plan-rfct.outputs.baseline-tag }}
+          BASELINE_VERSION: ${{ needs.plan-rfct.outputs.baseline-version }}
+          BASELINE_COMMIT: ${{ needs.plan-rfct.outputs.baseline-commit }}
+          BASELINE_SELECTION: ${{ needs.plan-rfct.outputs.baseline-selection }}
+          CANDIDATE_SOURCE: build
+          CANDIDATE_VERSION: ${{ needs.build.outputs.package-version }}
+          CANDIDATE_COMMIT: ${{ needs.build.outputs.source-sha }}
+          # Changed paths originate from the add-on's own diff, so they are passed
+          # through the environment and never interpolated into the shell body.
+          CHANGED_PATHS: ${{ needs.plan-rfct.outputs.changed-paths }}
+        run: |
+          set -euo pipefail
+          jq -n \
+            --arg status "running" \
+            --arg reason "" \
+            --arg run_id "$GITHUB_RUN_ID" \
+            --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg event_name "$GITHUB_EVENT_NAME" \
+            --arg build_sha "$BUILD_SHA" \
+            --arg pull_request_head_sha "$PR_HEAD_SHA" \
+            --arg workflow_ref "$GITHUB_WORKFLOW_REF" \
+            --arg baseline_tag "$BASELINE_TAG" \
+            --arg baseline_version "$BASELINE_VERSION" \
+            --arg baseline_commit "$BASELINE_COMMIT" \
+            --argjson baseline_selection "$BASELINE_SELECTION" \
+            --arg candidate_source "$CANDIDATE_SOURCE" \
+            --arg candidate_version "$CANDIDATE_VERSION" \
+            --arg candidate_commit "$CANDIDATE_COMMIT" \
+            --arg artifact_name "$RFCT_ARTIFACT_NAME" \
+            --argjson changed_paths "$CHANGED_PATHS" \
+            '{
+              schema_version: 1,
+              status: $status,
+              reason: $reason,
+              run: {id: $run_id, attempt: $run_attempt, event_name: $event_name, workflow_ref: $workflow_ref, artifact_name: $artifact_name},
+              revisions: {build_sha: $build_sha, pull_request_head_sha: $pull_request_head_sha},
+              baseline: {tag: $baseline_tag, version: $baseline_version, commit: $baseline_commit, package_sha256: ""},
+              baseline_selection: $baseline_selection,
+              candidate: {source: $candidate_source, version: $candidate_version, commit: $candidate_commit, package_sha256: ""},
+              app_code_name: "",
+              rfct_image_digest: "",
+              splunk_version: "",
+              sc4s_version: "",
+              changed_paths: $changed_paths,
+              phases: {},
+              produced: []
+            }' > "$RFCT_OUTPUT/result.json"
+
+      # Package and source acquisition are trusted steps that run before any
+      # add-on code is executed.
+      - name: Download candidate package from this run
+        uses: actions/download-artifact@v8.0.1
+        with:
+          name: package-splunkbase
+          path: ${{ env.RFCT_CANDIDATE_DIR }}
+
+      - name: Download baseline package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET_ID: ${{ needs.plan-rfct.outputs.baseline-asset-id }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 3 \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/assets/$ASSET_ID" \
+            --output "$RFCT_BASELINE_DIR/baseline.spl"
+
+      - name: Checkout candidate source for formatter attribution
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.source-sha }}
+          path: rfct-candidate-source
+          persist-credentials: false
+
+      - name: Export candidate source without history
+        run: |
+          set -euo pipefail
+          rm -rf "$GITHUB_WORKSPACE/rfct-candidate-source/.git"
+          rm -rf "$RFCT_SOURCE"
+          mv "$GITHUB_WORKSPACE/rfct-candidate-source" "$RFCT_SOURCE"
+
+      - name: Select the Splunk version used on both sides
+        id: splunk-version
+        env:
+          LATEST_SPLUNK: ${{ needs.meta.outputs.matrix_latestSplunk }}
+          SUPPORTED_SC4S: ${{ needs.meta.outputs.matrix_supportedSC4S }}
+        run: |
+          set -euo pipefail
+          # One explicit supported version on both sides rather than a matrix, so
+          # the comparison isolates add-on changes from Splunk changes.
+          version=$(printf '%s' "$LATEST_SPLUNK" | jq -r '.[0].version')
+          sc4s=$(printf '%s' "$SUPPORTED_SC4S" | jq -r '.[0].version // ""')
+          registry=$(printf '%s' "$SUPPORTED_SC4S" | jq -r '.[0].docker_registry // ""')
+          if [ -z "$version" ] || [ "$version" = "null" ]; then
+            echo "::error::Could not select a Splunk version from the meta job"
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "sc4s-version=$sc4s"
+            echo "sc4s-registry=$registry"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Select the WFE environment
+        id: wfe
+        env:
+          WFE_ENVIRONMENT: ${{ inputs.k8s-environment }}
+        run: |
+          set -eu
+          case "$WFE_ENVIRONMENT" in
+            staging)
+              bucket=ta-staging-artifacts
+              server=argo.staging.wfe.splgdi.com
+              token_secret=ta-staging-github-workflow-automation-token
+              ;;
+            production)
+              bucket=ta-production-artifacts
+              server=argo.wfe.splgdi.com
+              token_secret=ta-github-workflow-automation-token
+              ;;
+            *) echo "::error::Unknown WFE environment"; exit 1 ;;
+          esac
+          {
+            echo "bucket=$bucket"
+            echo "token-secret=$token_secret"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "ARGO_SERVER=$server:443"
+            echo "ARGO_HTTP1=true"
+            echo "ARGO_SECURE=true"
+            echo "ARGO_BASE_HREF="
+          } >> "$GITHUB_ENV"
+
+      - name: Create read-only token for WFE manifests
+        id: manifests-token
+        uses: actions/create-github-app-token@v3.2.0
+        with:
+          client-id: ${{ secrets.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: splunk
+          repositories: ta-automation-k8s-manifests
+          permission-contents: read
+
+      - name: Freeze and validate RFCT inputs
+        id: stage-inputs
+        uses: splunk/addonfactory-workflow-addon-release/.github/actions/prepare-rfct-inputs@38ba9d63c71d652e018154938151ec91916a832a
+        with:
+          provenance-path: ${{ env.RFCT_OUTPUT }}/result.json
+          baseline-package: ${{ env.RFCT_BASELINE_DIR }}
+          candidate-package: ${{ env.RFCT_CANDIDATE_DIR }}
+          candidate-source: ${{ env.RFCT_SOURCE }}
+          staging-directory: ${{ env.RFCT_ROOT }}/inputs
+          repository: ${{ github.repository }}
+          bucket: ${{ steps.wfe.outputs.bucket }}
+          rfct-image: ${{ inputs.rfct-image }}
+          manifests-ref: ${{ inputs.k8s-manifests-branch }}
+          github-token: ${{ steps.manifests-token.outputs.token }}
+          splunk-version: ${{ steps.splunk-version.outputs.version }}
+          sc4s-version: ${{ steps.splunk-version.outputs.sc4s-version }}
+          sc4s-registry: ${{ steps.splunk-version.outputs.sc4s-registry }}
+
+      - name: Configure AWS credentials for WFE input and artifact transport
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_DEFAULT_REGION }}
+
+      - name: Upload immutable packages and candidate source
+        env:
+          INPUTS_DIRECTORY: ${{ steps.stage-inputs.outputs.inputs-directory }}
+          INPUTS_PREFIX: ${{ steps.stage-inputs.outputs.inputs-prefix }}
+        run: |
+          set -eu
+          aws s3 sync "$INPUTS_DIRECTORY/" "$INPUTS_PREFIX/" --only-show-errors
+
+      - name: Read the WFE Argo token
+        id: argo-token
+        env:
+          TOKEN_SECRET: ${{ steps.wfe.outputs.token-secret }}
+        run: |
+          set +x
+          set -eu
+          token=$(aws secretsmanager get-secret-value --secret-id "$TOKEN_SECRET" --query SecretString --output text)
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+          ARGO_TOKEN="$token" argo version --short
+
+      - name: Run paired RFCT workflow on WFE
+        id: rfct
+        uses: splunk/addonfactory-workflow-addon-release/.github/actions/run-rfct@38ba9d63c71d652e018154938151ec91916a832a
+        env:
+          ARGO_TOKEN: ${{ steps.argo-token.outputs.token }}
+        with:
+          request-path: ${{ steps.stage-inputs.outputs.request-path }}
+          request-url: ${{ steps.stage-inputs.outputs.request-url }}
+          manifests-ref: ${{ steps.stage-inputs.outputs.manifests-ref }}
+          output-directory: ${{ env.RFCT_OUTPUT }}/cluster
+          timeout-seconds: "4200"
+
+      - name: Stop a cancelled RFCT workflow
+        if: ${{ cancelled() && steps.rfct.outputs.workflow-name != '' }}
+        env:
+          ARGO_TOKEN: ${{ steps.argo-token.outputs.token }}
+          WORKFLOW_NAME: ${{ steps.rfct.outputs.workflow-name }}
+        run: |
+          argo stop "$WORKFLOW_NAME" --namespace workflows --message "GitHub RFCT job cancelled" \
+            || echo "::warning::Could not request graceful cancellation; server-side deadline and namespace TTL remain active"
+
+      - name: Assemble RFCT provenance and cluster result
+        id: result
+        if: ${{ always() }}
+        env:
+          ACTION_STATUS: ${{ steps.rfct.outputs.status }}
+          CANDIDATE_VERSION: ${{ steps.stage-inputs.outputs.candidate-version }}
+          WORKFLOW_NAME: ${{ steps.rfct.outputs.workflow-name }}
+          WORKFLOW_UID: ${{ steps.rfct.outputs.workflow-uid }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -eu
+          python3 - <<'PYRESULT'
+          import json
+          import os
+          from pathlib import Path
+          root = Path(os.environ["RFCT_ROOT"])
+          output = Path(os.environ["RFCT_OUTPUT"])
+          result_path = output / "result.json"
+          if not result_path.exists():
+              raise SystemExit("RFCT provenance initialization did not complete")
+          result = json.loads(result_path.read_text())
+          request_path = root / "request.json"
+          if request_path.exists():
+              request = json.loads(request_path.read_text())
+              for key in ("baseline", "candidate", "app_code_name", "splunk_version", "sc4s_version", "manifests_ref", "manifests_source_ref"):
+                  if key in request:
+                      result[key] = request[key]
+              result["rfct_image_digest"] = request["rfct_image"].split("@", 1)[1]
+          status = os.environ.get("ACTION_STATUS")
+          result["status"] = status if status in ("changes", "no-changes") else "failed"
+          result["reason"] = "" if result["status"] != "failed" else "cancelled" if os.environ.get("JOB_STATUS") == "cancelled" else "argo-execution-incomplete"
+          result["argo"] = {"name": os.environ.get("WORKFLOW_NAME", ""), "uid": os.environ.get("WORKFLOW_UID", "")}
+          cluster_result = output / "cluster" / "result.json"
+          if cluster_result.exists():
+              result["cluster_result"] = json.loads(cluster_result.read_text())
+          result["produced"] = sorted(str(path.relative_to(output)) for path in output.rglob("*") if path.is_file())
+          result_path.write_text(json.dumps(result, indent=2) + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
+              stream.write(f"status={result['status']}\n")
+              stream.write(f"candidate-version={os.environ.get('CANDIDATE_VERSION', '')}\n")
+          PYRESULT
+
+      - name: Upload RFCT evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: ${{ env.RFCT_ARTIFACT_NAME }}
+          path: |
+            ${{ env.RFCT_OUTPUT }}/result.json
+            ${{ env.RFCT_OUTPUT }}/cluster/result.json
+            ${{ env.RFCT_OUTPUT }}/cluster/execution.json
+            ${{ env.RFCT_OUTPUT }}/cluster/controller.json
+            ${{ env.RFCT_OUTPUT }}/cluster/controller-events.jsonl
+            ${{ env.RFCT_OUTPUT }}/cluster/comparison
+            ${{ env.RFCT_OUTPUT }}/cluster/docs
+            ${{ env.RFCT_OUTPUT }}/cluster/logs
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Summarize the WFE comparison
+        if: ${{ always() }}
+        env:
+          STATUS: ${{ steps.result.outputs.status }}
+          BASELINE_TAG: ${{ needs.plan-rfct.outputs.baseline-tag }}
+          CANDIDATE_VERSION: ${{ steps.result.outputs.candidate-version }}
+          WORKFLOW_NAME: ${{ steps.rfct.outputs.workflow-name }}
+        run: |
+          {
+            echo "## RFCT CIM changes on WFE"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Status | $STATUS |"
+            echo "| Baseline | $BASELINE_TAG |"
+            echo "| Candidate | $CANDIDATE_VERSION |"
+            echo "| Argo workflow | $WORKFLOW_NAME |"
+            echo "| Artifact | $RFCT_ARTIFACT_NAME |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   pre-publish:
     if: ${{ !cancelled() }}
@@ -3744,9 +4004,7 @@ jobs:
       - review_secrets
       - semgrep
       - build
-      - build-py313
-      - run-unit-tests-py39
-      - run-unit-tests-py313
+      - run-unit-tests
       - appinspect
       - setup
       - run-knowledge-tests
@@ -3754,6 +4012,7 @@ jobs:
       - run-ucc-modinput-tests
       - run-ui-tests
       - validate-pr-title
+      - prepare-ta-validator-exceptions
       - run-gs-scorecard
       - fossa-vulnerability-test
     runs-on: ubuntu-latest
@@ -3764,7 +4023,7 @@ jobs:
         id: check
         shell: bash
         run: |
-          RUN_PUBLISH=$(echo "$NEEDS" | jq 'del(.["run-gs-scorecard"]) | .[] | select((.result != "skipped") and .result != "success") | length == 0')
+          RUN_PUBLISH=$(echo "$NEEDS" | jq 'del(.["run-gs-scorecard"]) | [.[] | select(.result != "skipped" and .result != "success")] | length == 0')
           if [[ "$RUN_PUBLISH" != *'false'* ]] && [[ "${{ needs.check-docs-changes.outputs.docs-only }}" == 'false' ]]
           then
               echo "run-publish=true" >> "$GITHUB_OUTPUT"
@@ -3790,7 +4049,7 @@ jobs:
           exit 1
       - name: Generate app token
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@v3.2.0
         with:
           client-id: ${{ secrets.GH_APP_CLIENT_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
@@ -3834,7 +4093,7 @@ jobs:
     steps:
       - name: Generate app token
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@v3.2.0
         with:
           client-id: ${{ secrets.GH_APP_CLIENT_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
@@ -3857,7 +4116,7 @@ jobs:
             exit 1
           fi
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           submodules: false
           persist-credentials: false
@@ -3875,7 +4134,7 @@ jobs:
       - name: Release custom version
         if: ${{ github.event.inputs.custom-version  != '' }}
         id: custom
-        uses: "softprops/action-gh-release@v3"
+        uses: softprops/action-gh-release@v3.0.3
         with:
           token: "${{ steps.app-token.outputs.token }}"
           tag_name: v${{ github.event.inputs.custom-version }}
@@ -3883,14 +4142,14 @@ jobs:
           make_latest: false
       - name: Download package-deployment
         if: ${{ steps.semantic.outputs.new_release_published == 'true' || steps.custom.outputs.upload_url  != '' }}
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.1
         id: download-package-deployment
         with:
           name: package-deployment
           path: download/artifacts/
       - name: Download package-splunkbase
         if: ${{ steps.semantic.outputs.new_release_published == 'true' || steps.custom.outputs.upload_url  != '' }}
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.1
         id: download-package-splunkbase
         with:
           name: package-splunkbase
@@ -3899,7 +4158,7 @@ jobs:
         id: download-cim-compliance-report
         if: ${{ steps.semantic.outputs.new_release_published == 'true' || steps.custom.outputs.upload_url  != '' }}
         continue-on-error: true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.1
         with:
           name: cim-compliance-report
           path: download/artifacts/deployment
@@ -3909,7 +4168,7 @@ jobs:
           ls -la ${{ steps.download-package-splunkbase.outputs.download-path }}
       - name: Upload assets to release
         if: ${{ steps.semantic.outputs.new_release_published == 'true' || steps.custom.outputs.upload_url  != '' }}
-        uses: svenstaro/upload-release-action@v2
+        uses: svenstaro/upload-release-action@2.11.5
         with:
           repo_token: ${{ github.token }}
           file: ${{ steps.download-package-splunkbase.outputs.download-path }}/*
