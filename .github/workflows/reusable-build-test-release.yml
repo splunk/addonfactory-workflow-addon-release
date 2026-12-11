@@ -1333,7 +1333,7 @@ jobs:
           echo "argo-cancel-workflow-tmpl-name=cancel-workflow"
           echo "directory-path=/tmp"
           echo "s3-bucket=${{ needs.setup-workflow.outputs.s3_bucket_k8s }}"
-          echo "addon-name=\"$ADDON_NAME\""
+          echo "addon-name=$ADDON_NAME"
           echo "job-name=wf-$JOB_NAME"
           echo "labels=$LABELS"
           echo "addon-upload-path=$ADDON_UPLOAD_PATH"
