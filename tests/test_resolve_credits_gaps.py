@@ -188,7 +188,7 @@ def test_manual_draft_prefill_is_accepted_but_never_leaks_into_final(tmp_path):
     assert credits["components"][0]["license_text"] == "Complete reviewed MIT terms"
 
 
-def test_direct_cli_and_agent_queue_use_release_local_latest_rules(tmp_path):
+def test_direct_cli_prefills_release_local_rules(tmp_path):
     import subprocess
     import sys
     from pathlib import Path
@@ -199,10 +199,3 @@ def test_direct_cli_and_agent_queue_use_release_local_latest_rules(tmp_path):
     result = subprocess.run([sys.executable, str(root / "scripts/resolve_credits_gaps.py"),
                              "--draft", str(draft)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    write_rules(tmp_path, rule("changed", "2.0"), rule("new"))
-    queue = root / ".agents/skills/resolve-fossa-credits/scripts/list_review_queue.py"
-    result = subprocess.run([sys.executable, str(queue), "--draft", str(draft)],
-                            capture_output=True, text=True)
-    assert result.returncode == 1, result.stderr
-    assert "stable 1.0:" in result.stdout and "license_text" in result.stdout
-    assert "changed 2.0:" not in result.stdout

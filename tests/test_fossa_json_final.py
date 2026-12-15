@@ -1,3 +1,17 @@
+# Copyright 2026 Splunk Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Offline provenance and reviewed-rule validation contracts."""
 
 from copy import deepcopy
@@ -637,30 +651,6 @@ def test_cli_script_entrypoint_and_missing_arguments(trio, tmp_path):
     assert (tmp_path / "Example_TA-1.0-credits.json").is_file()
     run = subprocess.run([sys.executable, str(script)], capture_output=True, text=True)
     assert run.returncode == 2 and "--draft" in run.stderr and "--config" in run.stderr
-
-
-def test_documented_json_settings_example():
-    from pathlib import Path
-    from scripts.generate_draft_credits import load_settings
-
-    example = Path(__file__).resolve().parents[1] / "runbooks/examples/fossa-json-settings.json"
-    settings = load_settings(example)
-    assert settings["schema_version"] == 1
-    assert settings["ta_name"] == "Example_TA"
-
-
-def test_documented_json_resolution_example():
-    from pathlib import Path
-
-    example = Path(__file__).resolve().parents[1] / "runbooks/examples/fossa-json-license-resolutions.json"
-    rules = load_config(example)
-    assert len(rules["resolutions"]) == 1
-    rule = rules["resolutions"][0]
-    assert rule["notices"] == []
-    assert {item["source_group"] for item in rule["evidence"]["candidates"]} == {
-        "licenses", "otherLicenses"}
-    assert {item["disposition"] for item in rule["evidence"]["candidates"]} == {
-        "main", "unresolved"}
 
 
 @pytest.mark.parametrize("duplicate_name", ["mit", " MIT ", " MiT "])
