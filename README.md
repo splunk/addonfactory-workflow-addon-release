@@ -1289,8 +1289,9 @@ the original failure/cancellation reason.
   `docs/CIMChanges/<candidate-version>/index.md` on branch `rfct/cim-docs/v<candidate-version>`, then
   creates the documentation PR if none is open for that branch or refreshes the existing PR.
 - The PR description includes TA identity, baseline and candidate metadata, result, run URL, and evidence
-  link. The job requests configured reviewers after each successful update so repository review policy
-  can require fresh approval for changed commits.
+  link. When a report changes on an existing PR, the job refreshes notifications for reviewers whose
+  reviews are pending and requests configured reviewers who are not currently requested. Unchanged
+  reports do not generate another reviewer notification.
 - Set the repository variable `RFCT_CIM_REVIEWERS` to a JSON array or comma-separated list of GitHub
   usernames for the CIM SMEs. The job mints a short-lived GitHub App token with `contents:write` and
   `pull-requests:write`; it uses the existing Atlassian email/token secrets to post Jira comments.

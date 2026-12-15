@@ -142,7 +142,7 @@ def write_report(repository, branch, report, destination, token):
         current_content = base64.b64decode(current["content"].encode("ascii"))
         if current_content == report_bytes:
             print("Generated CIM report is unchanged; keeping the existing branch commit")
-            return current
+            return False
     payload = {
         "message": f"docs(CIM): update generated report for {destination.split('/')[2]}",
         "content": base64.b64encode(report_bytes).decode("ascii"),
@@ -150,7 +150,25 @@ def write_report(repository, branch, report, destination, token):
     }
     if current:
         payload["sha"] = current["sha"]
-    return api("PUT", f"repos/{repository}/contents/{encoded_path}", token, payload)
+    api("PUT", f"repos/{repository}/contents/{encoded_path}", token, payload)
+    return True
+
+
+def request_reviewers(repository, number, reviewers, token):
+    if reviewers:
+        api("POST", f"repos/{repository}/pulls/{number}/requested_reviewers", token,
+            {"reviewers": reviewers})
+
+
+def refresh_reviewers(repository, number, reviewers, token):
+    requested = api("GET", f"repos/{repository}/pulls/{number}/requested_reviewers", token)
+    pending = {user.get("login") for user in requested.get("users", [])}
+    to_rerequest = [reviewer for reviewer in reviewers if reviewer in pending]
+    to_request = [reviewer for reviewer in reviewers if reviewer not in pending]
+    request_reviewers(repository, number, to_request, token)
+    if to_rerequest:
+        api("POST", f"repos/{repository}/pulls/{number}/requested_reviewers/rerequest", token,
+            {"reviewers": to_rerequest})
 
 
 def report_matches_ref(repository, ref, report, destination, token):
@@ -200,8 +218,9 @@ def create_or_update_pr(repository, version, report, result, ticket, reviewers, 
         print("Generated CIM report is already merged; treating this run as a successful no-op")
         return pull_url, report_url
 
+    is_new_pr = pull is None
     ensure_branch(repository, branch, token)
-    write_report(repository, branch, report, destination, token)
+    report_changed = write_report(repository, branch, report, destination, token)
     body = pr_body(result, os.environ["RFCT_RUN_URL"], artifact_url)
     if pull:
         number = pull["number"]
@@ -219,8 +238,10 @@ def create_or_update_pr(repository, version, report, result, ticket, reviewers, 
         number = pull["number"]
     pull_url = pull.get("html_url") or f"https://github.com/{repository}/pull/{number}"
     try:
-        api("POST", f"repos/{repository}/pulls/{number}/requested_reviewers", token,
-            {"reviewers": reviewers})
+        if is_new_pr:
+            request_reviewers(repository, number, reviewers, token)
+        elif report_changed:
+            refresh_reviewers(repository, number, reviewers, token)
     except PublishError as error:
         error.pull_request_url = pull_url
         raise
