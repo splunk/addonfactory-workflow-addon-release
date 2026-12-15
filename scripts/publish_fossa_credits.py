@@ -96,6 +96,34 @@ def _update_index(path: Path, display_name: str, version: str, credits_path: Pat
     return updated
 
 
+def _read_release_summary(path: Path, expected_revision: str, version: str) -> dict:
+    try:
+        summary = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        raise ValueError("Release credits summary is missing or invalid") from None
+    if not isinstance(summary, dict):
+        raise ValueError("Release credits summary must be a JSON object")
+    if summary.get("status") != "complete":
+        raise ValueError("Release credits did not pass completeness validation")
+    if summary.get("scan_revision") != expected_revision:
+        raise ValueError("Release credits were generated from a different commit")
+    if summary.get("ta_version") != version:
+        raise ValueError("Release credits use a different release version")
+    return summary
+
+
+def _write_versioned_credits(generated: Path, destination: Path) -> None:
+    if not generated.is_file():
+        raise ValueError("Versioned release credits JSON is missing")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    content = generated.read_bytes()
+    if destination.exists():
+        if destination.read_bytes() != content:
+            raise ValueError("A different credits JSON already exists for this release version")
+    else:
+        destination.write_bytes(content)
+
+
 def prepare(args) -> None:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.version):
         raise ValueError("Release version is not a safe filename identity")
@@ -103,36 +131,18 @@ def prepare(args) -> None:
         raise ValueError("Expected scan revision must be a 40-character Git SHA")
     settings = load_settings(args.ta_repo / ".fossa-credits.json")
     summary_path = args.artifacts / "credits-summary.json"
-    try:
-        summary = json.loads(summary_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError):
-        raise ValueError("Release credits summary is missing or invalid") from None
-    if not isinstance(summary, dict):
-        raise ValueError("Release credits summary must be a JSON object")
-    if summary.get("status") != "complete":
-        raise ValueError("Release credits did not pass completeness validation")
-    if summary.get("scan_revision") != args.expected_revision:
-        raise ValueError("Release credits were generated from a different commit")
-    if summary.get("ta_version") != args.version:
-        raise ValueError("Release credits use a different release version")
+    _read_release_summary(summary_path, args.expected_revision, args.version)
 
     filename = f"{settings['ta_name']}-{args.version}-credits.json"
     generated = args.artifacts / filename
-    if not generated.is_file():
-        raise ValueError("Versioned release credits JSON is missing")
     destination = args.ta_repo / "docs/thirdpartycredits" / filename
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    content = generated.read_bytes()
-    if destination.exists() and destination.read_bytes() != content:
-        raise ValueError("A different credits JSON already exists for this release version")
+    _write_versioned_credits(generated, destination)
 
     index = _docs_index(args.ta_repo, settings)
     updated_index = _update_index(
         index, settings["display_name"], args.version, destination, args.ta_repo,
         settings.get("docs_section_heading", "Third-party software attributions"),
     )
-    if not destination.exists():
-        destination.write_bytes(content)
     if updated_index != index.read_text(encoding="utf-8"):
         index.write_text(updated_index, encoding="utf-8")
 

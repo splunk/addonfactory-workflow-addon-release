@@ -54,6 +54,14 @@ def _filename_identity(value: str) -> bool:
     )
 
 
+def _validate_optional_setting(settings: dict, key: str, description: str) -> None:
+    if key in settings:
+        value = settings[key]
+        if (not isinstance(value, str) or not value.strip()
+                or "\n" in value or "\r" in value):
+            raise ValueError(description)
+
+
 def load_settings(path: Path) -> dict:
     """Read the exact version-one settings contract owned by a TA checkout."""
     try:
@@ -74,24 +82,9 @@ def load_settings(path: Path) -> dict:
             raise ValueError("FOSSA credits settings require nonempty text fields")
     if not _filename_identity(settings["ta_name"]):
         raise ValueError("Invalid TA filename identity")
-    if ("fossa_project_locator" in settings
-            and (not isinstance(settings["fossa_project_locator"], str)
-                 or not settings["fossa_project_locator"].strip()
-                 or "\n" in settings["fossa_project_locator"]
-                 or "\r" in settings["fossa_project_locator"])):
-        raise ValueError("Invalid FOSSA project locator")
-    if ("docs_index" in settings
-            and (not isinstance(settings["docs_index"], str)
-                 or not settings["docs_index"].strip()
-                 or "\n" in settings["docs_index"]
-                 or "\r" in settings["docs_index"])):
-        raise ValueError("Invalid TA docs index path")
-    if ("docs_section_heading" in settings
-            and (not isinstance(settings["docs_section_heading"], str)
-                 or not settings["docs_section_heading"].strip()
-                 or "\n" in settings["docs_section_heading"]
-                 or "\r" in settings["docs_section_heading"])):
-        raise ValueError("Invalid TA third-party credits section heading")
+    _validate_optional_setting(settings, "fossa_project_locator", "Invalid FOSSA project locator")
+    _validate_optional_setting(settings, "docs_index", "Invalid TA docs index path")
+    _validate_optional_setting(settings, "docs_section_heading", "Invalid TA third-party credits section heading")
     if "\n" in settings["display_name"] or "\r" in settings["display_name"]:
         raise ValueError("Display name must be a single line")
     return settings

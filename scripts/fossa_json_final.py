@@ -548,6 +548,61 @@ def _publication_diagnostics(credits, labels, reviewed_empty_copyrights=()):
     return diagnostics, int(any(f.severity == "error" for f in findings))
 
 
+def _artifact_scope(component, result, rule, exclusion, artifact, source_label, label, diagnostics):
+    if artifact is None:
+        return True, 0
+    decision = _artifact_decision(result, rule, exclusion, artifact,
+                                  component["name"], component_ecosystem(component))
+    if decision["disposition"] == "not_shipped":
+        diagnostics.append(f"Excluded {source_label}: {decision['reason']}")
+        return False, 0
+    if decision["disposition"] == "unknown":
+        diagnostics.append(f"Unresolved {label}: [SCOPE_UNKNOWN] {decision['reason']}")
+        return True, 1
+    return True, 0
+
+
+def _record_reviewed_empty_copyrights(result, rule, component_index, reviewed_empty_copyrights):
+    if rule.get("copyright_holder") == "" and result["copyright_holder"] == "":
+        reviewed_empty_copyrights.add((component_index, None))
+    reviewed_notice_names = {
+        notice["name"] for notice in rule.get("notices", [])
+        if notice.get("copyright_holder") == ""
+    }
+    for notice_index, notice in enumerate(result["notices"]):
+        if (notice["name"] in reviewed_notice_names
+                and notice.get("copyright_holder") == ""):
+            reviewed_empty_copyrights.add((component_index, notice_index))
+
+
+def _append_component(component, resolutions, exclusions, artifact, config,
+                      diagnostics, components, labels, seen, reviewed_empty_copyrights):
+    identity = (component["name"], component["version"])
+    seen.add(identity)
+    source_label = f"{identity[0]} {identity[1]}"
+    if identity in exclusions and artifact is None:
+        diagnostics.append(f"Excluded {source_label}: {exclusions[identity]['reason']}")
+        return 0
+    rule = resolution_for_component(component, resolutions)
+    result = _apply_rule(component, rule)
+    label = f"{result['name']} {result['version']}"
+    included, status = _artifact_scope(
+        component, result, rule, exclusions.get(identity), artifact,
+        source_label, label, diagnostics,
+    )
+    if not included:
+        return status
+    component_index = len(components)
+    _record_reviewed_empty_copyrights(result, rule, component_index, reviewed_empty_copyrights)
+    reasons = _component_reasons(component, result, rule) + _version_review_reasons(identity, config)
+    diagnostics.extend(f"Unresolved {label}: {reason}" for reason in reasons)
+    if reasons:
+        status = 1
+    components.append(result)
+    labels.append(label)
+    return status
+
+
 def build_credits(draft: dict, config: dict, artifact=None) -> Tuple[dict, List[str], int]:
     """Apply exact-version research, returning public credits and completeness.
 
@@ -566,41 +621,10 @@ def build_credits(draft: dict, config: dict, artifact=None) -> Tuple[dict, List[
     labels = []
     reviewed_empty_copyrights = set()
     for component in draft["components"]:
-        identity = (component["name"], component["version"])
-        seen.add(identity)
-        source_label = f"{identity[0]} {identity[1]}"
-        if identity in exclusions and artifact is None:
-            diagnostics.append(f"Excluded {source_label}: {exclusions[identity]['reason']}")
-            continue
-        rule = resolution_for_component(component, resolutions)
-        result = _apply_rule(component, rule)
-        label = f"{result['name']} {result['version']}"
-        if artifact is not None:
-            decision = _artifact_decision(result, rule, exclusions.get(identity), artifact,
-                                          component["name"], component_ecosystem(component))
-            if decision["disposition"] == "not_shipped":
-                diagnostics.append(f"Excluded {source_label}: {decision['reason']}")
-                continue
-            if decision["disposition"] == "unknown":
-                diagnostics.append(f"Unresolved {label}: [SCOPE_UNKNOWN] {decision['reason']}")
-                status = 1
-        component_index = len(components)
-        if rule.get("copyright_holder") == "" and result["copyright_holder"] == "":
-            reviewed_empty_copyrights.add((component_index, None))
-        reviewed_notice_names = {
-            notice["name"] for notice in rule.get("notices", [])
-            if notice.get("copyright_holder") == ""
-        }
-        for notice_index, notice in enumerate(result["notices"]):
-            if (notice["name"] in reviewed_notice_names
-                    and notice.get("copyright_holder") == ""):
-                reviewed_empty_copyrights.add((component_index, notice_index))
-        reasons = _component_reasons(component, result, rule) + _version_review_reasons(identity, config)
-        diagnostics.extend(f"Unresolved {label}: {reason}" for reason in reasons)
-        if reasons:
-            status = 1
-        components.append(result)
-        labels.append(label)
+        status |= _append_component(
+            component, resolutions, exclusions, artifact, config, diagnostics,
+            components, labels, seen, reviewed_empty_copyrights,
+        )
     metadata_additions = artifact_python_additions(draft, config, artifact)
     additions, addition_status = _included_additions(config.get("additions", []) + metadata_additions,
                                                     artifact, diagnostics)
