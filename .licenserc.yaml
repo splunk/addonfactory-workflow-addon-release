@@ -26,4 +26,6 @@ header:
     - "poetry.lock"
     - "LICENSE"
     - ".*"
+    - ".agents/skills/"
+    - "scripts/data/credits-validation/"
     - "runbooks/"
