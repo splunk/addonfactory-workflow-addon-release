@@ -3969,23 +3969,13 @@ jobs:
 
       - name: Summarize the WFE comparison
         if: ${{ always() }}
-        env:
-          STATUS: ${{ steps.result.outputs.status }}
-          BASELINE_TAG: ${{ needs.plan-rfct.outputs.baseline-tag }}
-          CANDIDATE_VERSION: ${{ steps.result.outputs.candidate-version }}
-          WORKFLOW_NAME: ${{ steps.rfct.outputs.workflow-name }}
-        run: |
-          {
-            echo "## RFCT CIM changes on WFE"
-            echo ""
-            echo "| Field | Value |"
-            echo "| --- | --- |"
-            echo "| Status | $STATUS |"
-            echo "| Baseline | $BASELINE_TAG |"
-            echo "| Candidate | $CANDIDATE_VERSION |"
-            echo "| Argo workflow | $WORKFLOW_NAME |"
-            echo "| Artifact | $RFCT_ARTIFACT_NAME |"
-          } >> "$GITHUB_STEP_SUMMARY"
+        uses: $/.github/actions/summarize-rfct
+        with:
+          result: ${{ env.RFCT_OUTPUT }}/result.json
+          report: ${{ env.RFCT_OUTPUT }}/cluster/comparison/report.json
+          artifact-name: ${{ env.RFCT_ARTIFACT_NAME }}
+          baseline-tag: ${{ needs.plan-rfct.outputs.baseline-tag }}
+          candidate-version: ${{ steps.result.outputs.candidate-version }}
 
   publish-rfct-cim-docs:
     name: publish-rfct-cim-docs

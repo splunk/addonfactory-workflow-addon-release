@@ -1234,6 +1234,22 @@ argo-logs
 The job remains advisory and excluded from `pre-publish`. Success requires a successful Argo workflow
 and validated complete comparison evidence; empty or missing reports cannot pass.
 
+**GitHub Actions summary:**
+
+- The `run-rfct` job summary shows the TA/add-on name, calling repository, run ID and attempt, baseline
+  and candidate add-on versions, and the RFCT outcome (`changes`, `no-changes`, `failed`, or
+  `incomplete`).
+- For successful comparisons, it renders field changes from the structured
+  `cluster/comparison/report.json` data, including sourcetype/event identity, field, change type,
+  baseline/candidate values, and CIM tag or data model information when present. The summary is
+  bounded; download the artifact for the complete report and evidence. Credential-shaped values are
+  redacted.
+- The summary links to the workflow run's **Artifacts** section and displays the exact artifact name:
+  `rfct-cim-changes-${run_id}-${run_attempt}`.
+- If a result that claims success has missing, malformed, or inconsistent comparison data, the summary
+  marks it incomplete and the summary step fails; it never labels that comparison as successful. A
+  failed RFCT run remains failed and its available diagnostics are still linked from the summary.
+
 **Artifacts:**
 
 `rfct-cim-changes-<run-id>-<attempt>` contains:
@@ -1249,6 +1265,12 @@ cluster/docs/CIMChanges/<candidate-version>/index.md
 cluster/docs/...                 # Full formatter tree
 cluster/logs/...                 # Sanitized diagnostics
 ```
+
+Download this artifact from the **Artifacts** section at the bottom of the GitHub Actions run page.
+The complete structured field comparison is `cluster/comparison/report.json`; the generated CIM
+Markdown report is under `cluster/docs/CIMChanges/<candidate-version>/index.md`. The evidence upload
+uses `if: ${{ always() }}`, so available reports, manifests, and logs are uploaded after failed runs
+as well as successful ones.
 
 S3 output keys include the Argo workflow UID in addition to the GitHub run/attempt. The controller
 rejects stale/mismatched results and unsafe archives. Reports stay within the calling TA's artifact
