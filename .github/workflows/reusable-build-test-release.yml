@@ -821,6 +821,21 @@ jobs:
             echo "no XML File found, exiting"
             exit 1
           fi
+
+          coverage_display="N/A"
+          if coverage_line_rate=$(xmllint --xpath 'string(/coverage/@line-rate)' "coverage.xml" 2>/dev/null); then
+            if coverage_percentage=$(LC_ALL=C awk -v rate="$coverage_line_rate" '
+              BEGIN {
+                if (rate !~ /^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$/) exit 1
+                rate += 0
+                if (rate < 0 || rate > 1) exit 1
+                printf "%.2f", rate * 100
+              }
+            '); then
+              coverage_display="${coverage_percentage}%"
+            fi
+          fi
+          printf '\nCoverage: %s\n' "$coverage_display" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: success() || failure()
         with:
@@ -895,6 +910,21 @@ jobs:
             echo "no XML File found, exiting"
             exit 1
           fi
+
+          coverage_display="N/A"
+          if coverage_line_rate=$(xmllint --xpath 'string(/coverage/@line-rate)' "coverage.xml" 2>/dev/null); then
+            if coverage_percentage=$(LC_ALL=C awk -v rate="$coverage_line_rate" '
+              BEGIN {
+                if (rate !~ /^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$/) exit 1
+                rate += 0
+                if (rate < 0 || rate > 1) exit 1
+                printf "%.2f", rate * 100
+              }
+            '); then
+              coverage_display="${coverage_percentage}%"
+            fi
+          fi
+          printf '\nCoverage: %s\n' "$coverage_display" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: success() || failure()
         with:
