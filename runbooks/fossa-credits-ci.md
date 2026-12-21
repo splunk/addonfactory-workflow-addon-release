@@ -35,7 +35,7 @@ The CI contract currently accepts exact-version `resolutions` only. Nonempty `ex
 
 ## CI behavior
 
-For a pull request targeting `main`, the workflow uses the SHA checked out by the scan job, passes it explicitly to FOSSA, checks the returned revision, and retrieves attribution JSON for that exact locator/revision. The same-run revision must also match the checkout in the credits job. The job applies the TA's resolutions and uploads raw attribution, request metadata, draft, generated JSON, queue, and diagnostics. An unresolved report fails the credits check while retaining those artifacts. The artifact is named `fossa-credits-<run-id>-<run-attempt>` so reruns remain distinct.
+For a pull request targeting `main`, the workflow uses the SHA checked out by the scan job, passes it explicitly to FOSSA, checks the returned revision, and retrieves attribution JSON for that exact locator/revision. The same-run revision must also match the checkout in the credits job. The job applies the TA's resolutions and uploads raw attribution, request metadata, draft, generated JSON, queue, and diagnostics. `credits-summary.json` records the scan revision and, in GitHub Actions, the exact run ID, attempt, and run URL. The artifact is named `fossa-credits-<run-id>-<run-attempt>` so reruns remain distinct. An unresolved report fails the credits check while retaining those artifacts.
 
 For a release run on `main`, the workflow uses the build job's actual release version and the scan performed for that run. A complete result is prepared as `docs/thirdpartycredits/<ta-name>-<version>-credits.json`; the publisher updates the configured docs index and opens a bot PR. An identical rerun produces no file changes. A different file already present for the same TA/version is a hard conflict and is not overwritten.
 
@@ -43,7 +43,7 @@ The release docs update is a separate pull request because the release is alread
 
 ## Local review
 
-Download the `fossa-credits-<run-id>-<run-attempt>` artifact and keep the raw response, request metadata, and draft together. Copy them to a local work directory and review `credits-review-queue.txt` plus `credits-diagnostics.txt`. Edit `.fossa-license-resolutions.json` in the TA checkout, then regenerate from the downloaded draft and its sibling provenance files:
+Download the `fossa-credits-<run-id>-<run-attempt>` artifact and keep the raw response, request metadata, and draft together. Copy them to a local work directory and review `credits-review-queue.txt` plus `credits-diagnostics.txt`. For multi-license candidates, missing file-match evidence, or an audit of prior resolutions, follow the `resolve-fossa-credits` skill and prepare the single review section for the existing PR. Get explicit candidate-level reviewer confirmation before editing `.fossa-license-resolutions.json` in the TA checkout. Then regenerate from the downloaded draft and its sibling provenance files:
 
 ```sh
 python3 scripts/generate_credits.py validate \

@@ -83,6 +83,24 @@ def _write(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
+def _ci_run_provenance() -> Optional[dict]:
+    """Return the exact GitHub Actions run identity when running in CI."""
+    if os.environ.get("GITHUB_ACTIONS", "").lower() != "true":
+        return None
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+    if (not run_id.isdigit() or not attempt.isdigit()
+            or not re.fullmatch(r"[^/]+/[^/]+", repository)):
+        raise ValueError("GitHub Actions run identity is incomplete")
+    return {
+        "run_id": run_id,
+        "run_attempt": attempt,
+        "run_url": f"{server_url}/{repository}/actions/runs/{run_id}/attempts/{attempt}",
+    }
+
+
 def _ta_version(repo: Path, requested: Optional[str]) -> str:
     if requested:
         return requested
@@ -102,18 +120,22 @@ def generate(args) -> int:
     diagnostics_path = args.output_dir / "credits-diagnostics.txt"
     queue_path = args.output_dir / "credits-review-queue.txt"
     summary_path = args.output_dir / "credits-summary.json"
+    ci_run = None
+    scan_revision = None
+    project_locator = None
     try:
-        metadata, revision, locator = _scan_identity(args.scan_metadata, args.ta_repo)
+        ci_run = _ci_run_provenance()
+        metadata, scan_revision, project_locator = _scan_identity(args.scan_metadata, args.ta_repo)
         version = _ta_version(args.ta_repo, args.ta_version)
         settings = load_settings(args.ta_repo / ".fossa-credits.json")
         configured_locator = settings.get("fossa_project_locator")
-        if configured_locator and configured_locator != locator:
+        if configured_locator and configured_locator != project_locator:
             raise ValueError("Configured FOSSA project locator differs from this scan")
-        settings["fossa_project_locator"] = locator
-        raw = fetch_attribution(locator, revision, args.fossa_api_key)
+        settings["fossa_project_locator"] = project_locator
+        raw = fetch_attribution(project_locator, scan_revision, args.fossa_api_key)
         _, _, draft_path = write_draft_artifacts(
-            raw, settings, version, revision, args.output_dir,
-            attribution_url(locator, revision), datetime.now(timezone.utc).isoformat(),
+            raw, settings, version, scan_revision, args.output_dir,
+            attribution_url(project_locator, scan_revision), datetime.now(timezone.utc).isoformat(),
         )
         canonical = verify_provenance(_read_json(draft_path)[1], draft_path)
         config_path = args.resolutions
@@ -132,19 +154,28 @@ def generate(args) -> int:
         _write(diagnostics_path, "".join(item + "\n" for item in diagnostics))
         result = {
             "status": "complete" if status == 0 else "unresolved",
-            "scan_revision": revision,
-            "fossa_project_locator": locator,
+            "scan_revision": scan_revision,
+            "fossa_project_locator": project_locator,
             "fossa_report_url": metadata.get("url"),
             "ta_version": version,
             "unresolved_count": len(queue),
             "diagnostic_count": len(diagnostics),
         }
+        if ci_run is not None:
+            result["ci_run"] = ci_run
         _write(summary_path, json.dumps(result, indent=2, ensure_ascii=False) + "\n")
         return status
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
         _write(diagnostics_path, f"Credits generation failed: {error}\n")
         _write(queue_path, "Generation failed before a review queue could be produced.\n")
-        _write(summary_path, json.dumps({"status": "error"}, indent=2) + "\n")
+        result = {"status": "error"}
+        if scan_revision is not None:
+            result["scan_revision"] = scan_revision
+        if project_locator is not None:
+            result["fossa_project_locator"] = project_locator
+        if ci_run is not None:
+            result["ci_run"] = ci_run
+        _write(summary_path, json.dumps(result, indent=2) + "\n")
         print(f"Credits generation failed: {error}", file=sys.stderr)
         return 2
 
