@@ -3844,7 +3844,7 @@ jobs:
 
       - name: Freeze and validate RFCT inputs
         id: stage-inputs
-        uses: splunk/addonfactory-workflow-addon-release/.github/actions/prepare-rfct-inputs@38ba9d63c71d652e018154938151ec91916a832a
+        uses: splunk/addonfactory-workflow-addon-release/.github/actions/prepare-rfct-inputs@067c7e1d36ec8172c8b8e8d977e0185bc7543050
         with:
           provenance-path: ${{ env.RFCT_OUTPUT }}/result.json
           baseline-package: ${{ env.RFCT_BASELINE_DIR }}
@@ -3889,7 +3889,7 @@ jobs:
 
       - name: Run paired RFCT workflow on WFE
         id: rfct
-        uses: splunk/addonfactory-workflow-addon-release/.github/actions/run-rfct@38ba9d63c71d652e018154938151ec91916a832a
+        uses: splunk/addonfactory-workflow-addon-release/.github/actions/run-rfct@067c7e1d36ec8172c8b8e8d977e0185bc7543050
         env:
           ARGO_TOKEN: ${{ steps.argo-token.outputs.token }}
         with:
