@@ -29,7 +29,7 @@ runs:
         RFCT_ARTIFACT_NAME: ${{ inputs.artifact-name }}
         BASELINE_TAG: ${{ inputs.baseline-tag }}
         CANDIDATE_VERSION: ${{ inputs.candidate-version }}
-      run: |
+      run: |-
         set -euo pipefail
         python3 "$GITHUB_ACTION_PATH/summarize_rfct.py" \
           --result "$RFCT_RESULT" \

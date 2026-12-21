@@ -3969,7 +3969,7 @@ jobs:
 
       - name: Summarize the WFE comparison
         if: ${{ always() }}
-        uses: $/.github/actions/summarize-rfct
+        uses: splunk/addonfactory-workflow-addon-release/.github/actions/summarize-rfct@067c7e1d36ec8172c8b8e8d977e0185bc7543050
         with:
           result: ${{ env.RFCT_OUTPUT }}/result.json
           report: ${{ env.RFCT_OUTPUT }}/cluster/comparison/report.json
