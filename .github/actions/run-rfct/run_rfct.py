@@ -23,6 +23,7 @@ CHECKSUM_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 NAME_RE = re.compile(r"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 APP_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 VERSION_RE = re.compile(r"\A[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?\Z")
+SPLUNK_VERSION_RE = re.compile(r"\A[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][A-Za-z0-9.-]+)?\Z")
 SECRET_KEYS = {"password", "token", "secret", "authorization", "credentials", "aws_access_key_id", "aws_secret_access_key"}
 SECRET_RE = re.compile(r"(?i)\b(password|token|secret|authorization)(\s*[:=]\s*)(\S+)")
 TERMINAL_PHASES = {"Succeeded", "Failed", "Error"}
@@ -119,7 +120,7 @@ def validate_request(request):
     require(bool(NAME_RE.fullmatch(job_name)) and len(job_name) <= 40, "Invalid frozen RFCT job name")
     require(bool(APP_RE.fullmatch(str(request.get("app_code_name", "")))), "Invalid app code name")
     require(bool(IMAGE_RE.fullmatch(str(request.get("rfct_image", "")))), "RFCT image must use the approved ECR repository and digest")
-    require(bool(VERSION_RE.fullmatch(str(request.get("splunk_version", "")))), "Invalid Splunk version")
+    require(bool(SPLUNK_VERSION_RE.fullmatch(str(request.get("splunk_version", "")))), "Invalid Splunk version")
     validate_package(request.get("baseline"))
     validate_package(request.get("candidate"))
     validate_source(request["candidate"])
