@@ -7,6 +7,8 @@ description: Review or audit third-party attribution decisions, including multi-
 
 Use this skill after a FOSSA credits CI run has produced an artifact. It supports both unresolved-item review from a failed run and an audit of existing resolutions from a complete run. All licensing and copyright decisions require human review. The skill gathers evidence and may draft exact-version rules after the reviewer confirms the conclusions; it does not approve or invent legal conclusions.
 
+The CI workflow generates and validates credits artifacts; this skill performs a separate human-review workflow against those artifacts. A CI result of `complete` means the generated credits passed the workflow's completeness checks. It does not mean that a reviewer has approved every license candidate or signed off on the credits.
+
 ## Reviewer-provided FOSSA evidence
 
 - The skill does not connect to FOSSA, open a browser, authenticate, or call an API/CLI. The reviewer opens FOSSA manually and supplies the candidate details needed for the review.
@@ -20,16 +22,18 @@ Use this skill after a FOSSA credits CI run has produced an artifact. It support
 - The exact FOSSA attribution response and request metadata in the artifact.
 - Reviewer-provided FOSSA UI evidence when the artifact omits file matches, declaration details, or license/copyright information.
 - The CI run URL or run ID/attempt, so the artifact can be bound to its originating workflow execution.
+- The same-run packaged TA artifact and its checksum when available. This is needed to assess whether dependencies and matched code are part of the supported add-on output.
+- Previous-run candidate evidence when the review needs to classify candidates as unchanged, new, or changed. Do not infer change status from the current artifact alone.
 
 ## Review process
 
 1. **Bind the review to one run.** Use the artifact's originating GitHub Actions run URL and run ID/attempt, not whichever run or branch appears newest later. Confirm the TA identity, locator, and scan revision in `credits-summary.json`; confirm the selected/response revision and raw-report SHA in request metadata/draft provenance; compare the revision to that same run's `fossa-scan` job. New workflow artifacts also include `ci_run` (run ID, attempt, URL) in `credits-summary.json`; for older artifacts, use the artifact name and its originating Actions run. Record the full run URL, run ID/attempt, locator, full scan revision, and raw-report SHA together in the review notes. Never substitute a revision or run reference copied from `.fossa-license-resolutions.json` or an earlier investigation. Static resolution rules are version-specific package research, not current scan provenance. If they contain FOSSA run/revision URLs, flag those as historical and verify the current scan before citing or updating them; do not silently present an old scan as current. Keep immutable upstream release URLs/checksums as package evidence; they are distinct from scan provenance. Never use another TA's artifact as scan evidence, even when package names and versions match. A different TA's artifact may be used only for a dry run clearly labeled as such.
-2. Read `credits-review-queue.txt` and `credits-diagnostics.txt`. For a failed run, use them to identify unresolved fields and validation problems. For a complete run, do not infer that review is complete from an empty queue: enumerate all current FOSSA components and candidates, then reconcile them against exact name/version resolutions. Require full evidence review for every queued/unresolved candidate, every multi-candidate component, every new or changed candidate, and every resolution with stale FOSSA/run or build evidence. For unchanged single-candidate components with an exact-version resolution and no stale evidence, record that the existing resolution was matched to the current candidate set; do not repeat the full source/build investigation unless evidence changed. Include candidates needing reviewer action in the PR section. Do not mechanically replace old run IDs: the newer run's packaged artifact may differ. Record missing, stale, extra, or unchanged decisions distinctly.
+2. Read `credits-review-queue.txt` and `credits-diagnostics.txt`. For a failed run, use them to identify unresolved fields and validation problems. For a complete run, do not infer that review is complete from an empty queue: enumerate all current FOSSA components and candidates, then reconcile them against exact name/version resolutions. Require full evidence review for every queued/unresolved candidate, every multi-candidate component, every new or changed candidate, and every resolution with stale FOSSA/run or build evidence. For unchanged single-candidate components with an exact-version resolution and no stale evidence, record that the existing resolution was matched to the current candidate set; do not repeat the full source/build investigation unless evidence changed. If prior-run evidence is unavailable, say that change status could not be compared; do not label a candidate unchanged. Include candidates needing reviewer action in the PR section. Do not mechanically replace old run IDs: the newer run's packaged artifact may differ. Record missing, stale, extra, or unchanged decisions distinctly.
 3. For each unresolved or audited exact name/version, inspect the matching upstream source or package artifact. Establish the applicable license text, copyright holder, and any separate notices from that exact version. Record immutable source URLs or repository paths and a concise rationale in the TA-owned resolution rule.
 4. If FOSSA reports multiple license candidates, follow [Multi-license candidate review](#multi-license-candidate-review) before proposing any license override.
 5. Draft the proposed candidate dispositions and legal-field values from the evidence. Do not edit `.fossa-license-resolutions.json` until the reviewer confirms them.
 6. Re-run generation against the same artifact locally when investigating. Keep the raw report, request metadata, and draft together because the draft carries checksums and sibling-file provenance. Preserve the current run provenance in the review record; a later CI run creates a new review identity and must be assessed on its own evidence.
-7. Prepare one concise, paste-ready **FOSSA credits review** section for the existing PR using the template below. Include only candidates needing review: queued/unresolved candidates, multi-candidate packages under review, stale scan evidence, or changed candidate sets. Link to the existing CI artifact and upstream evidence; do not create a separate review file or duplicate full license text. If no candidate needs review, report that with the run provenance and state the reason.
+7. Prepare one concise, paste-ready **FOSSA credits review** section for the existing PR using the template below. Include only candidates needing review: queued/unresolved candidates, multi-candidate packages under review, stale scan evidence, or changed candidate sets. Include one individually confirmable row per candidate disposition; do not collapse a multi-candidate package into one row unless that row enumerates every candidate and its separate proposed disposition and reviewer decision. Link to the CI credits artifact, the same-run package artifact (when available), and upstream evidence; include the package artifact checksum. Do not create a separate review file or duplicate full license text. If no candidate needs review, report that with the run provenance and state the reason. Record FOSSA policy-check findings separately from credits-generation completeness and candidate dispositions.
 8. Present the section and wait for the reviewer to respond in the PR thread, confirming each proposed decision or stating the correction and rationale. Treat silence, a generic “looks good,” or an unrelated PR approval as no candidate-level confirmation. After an explicit response, record the final decision for each reviewed row in the PR section and edit only `.fossa-license-resolutions.json`, preserving unrelated rules. Do not edit the generated raw report, request metadata, draft, or final JSON.
 9. Commit the confirmed resolution-config change for normal PR review. The next CI run performs a fresh scan, regenerates the preview from that run's exact revision, and checks the new rules. Refresh the PR section with that run's identity and outcome before asking for PR approval.
 10. The reviewer approves the PR after checking the updated section and resolution-config diff. This GitHub approval is the overall sign-off on the reviewed diff; the candidate-level decisions remain recorded in the PR thread/section. Do not post the section, edit the PR, or approve it automatically.
@@ -42,12 +46,14 @@ A FOSSA candidate is evidence to investigate, not by itself a conclusion that th
 For every candidate on the exact FOSSA `name` and `version`, build a review record with:
 
 - FOSSA candidate name and source group (`licenses` or `otherLicenses`).
-- Whether FOSSA marks it declared or discovered, if that detail is available.
+- Whether FOSSA marks it declared or discovered, if that detail is available. Do not assume `licenses` means declared or `otherLicenses` means discovered unless the report schema or FOSSA UI for that artifact explicitly establishes that mapping. Preserve the source-group field and mark declaration/discovery status as unknown when unavailable.
 - The matched file path and line range, or the exact package metadata field that declared it. Keep the FOSSA project and scan revision with the evidence.
 - The exact upstream artifact inspected (wheel, source archive, or other distribution), its published checksum, and whether that artifact is part of the TA's supported package/build path.
 - The component's FOSSA dependency depth (direct, transitive, or both) and dependency path(s), recorded separately from license-file matches.
 - Evidence that the dependency and matched code are or are not present in the supported TA output/build, with the package artifact/build manifest used to reach that finding.
 - The finding and a source reference explaining why the candidate is applicable, supporting, inapplicable, or still unresolved.
+
+Do not silently normalize a FOSSA package name to the TA resolution name. Preserve both names when they differ and record the mapping. Verify that the workflow actually matches the resolution to that FOSSA component, including the package ecosystem's name/version normalization rules where applicable. A case or punctuation difference alone does not prove a mismatch, and a generated output row alone is not a substitute for documenting the identity mapping.
 
 ### Package and build-scope check
 
@@ -85,7 +91,7 @@ When the CI artifact omits file paths or license details, ask the reviewer to fo
 
 The reviewer performs these steps in FOSSA and supplies the results. The skill does not open or control the browser.
 
-1. Open the FOSSA project link or locator from the current run's metadata. Select the exact full scan revision from `credits-summary.json` and verify the project, branch, revision, and scan/run identity before examining evidence. Do not use a project page's default/latest scan if it differs from the artifact revision.
+1. Open the FOSSA project link or locator from the current run's metadata. Select the exact full scan revision from `credits-summary.json` and verify the project, branch, revision, and scan/run identity before examining evidence. Do not use a project page's default/latest scan if it differs from the artifact revision. Do not reuse screenshots or notes from an older scan as current evidence unless you verify that the candidate and matched evidence are unchanged on this exact revision.
 2. Open **Dependencies** and search for the exact FOSSA package name and version from the report. Open that dependency and select **Licenses**.
 3. For each declared and discovered candidate, record the candidate name and whether FOSSA shows it as declared or discovered. Select **View**, then inspect **Summary**, **License Text**, **File Matches**, **Copyrights**, and **Obligations** as relevant. For discovered candidates, expand the file tree and record every relevant matched path and displayed line/snippet. For declared candidates, capture the exact metadata/declaration source shown by FOSSA.
 4. Return to the dependency's **Paths** view when needed to understand how the package enters the TA. Dependency paths do not establish license-file matches; keep them in a separate evidence field.
@@ -125,11 +131,16 @@ FOSSA project locator:
 Full FOSSA scan revision:
 Raw attribution SHA-256:
 TA/package artifact, platform/build variant, and checksum (when applicable):
+Credits artifact URL/name:
+Credits generation status and human review status:
+FOSSA policy-check result (separate from credits completeness):
 ```
 
 | Candidate | Declared/discovered | Match path and lines | Dependency depth/path | Exact package/build evidence | Human finding |
 | --- | --- | --- | --- | --- | --- |
 | `<license-id>` | `<declared, discovered, or unknown>` | `<path:lines or metadata field>` | `<direct/transitive/both; dependency path>` | `<wheel/sdist and checksum; TA artifact/build evidence>` | `<main, supporting, inapplicable, or unresolved; rationale>` |
+
+Use a separate row for each candidate so the reviewer can confirm or correct each disposition independently. When a candidate has no file match or the available report does not expose one, say so explicitly and identify the evidence source that must be checked; do not leave the cell blank.
 
 ### PR review section template
 
@@ -140,10 +151,13 @@ Generate this as text for the existing PR body or a single PR comment. The revie
 
 Run: [<run ID / attempt>](<CI run URL>) · FOSSA project: `<locator>` · Scan: `<full revision>` · Raw report SHA-256: `<digest>`
 Artifact: [<credits artifact>](<artifact URL>)
+Same-run package: [<package artifact>](<package artifact URL>) · SHA-256: `<digest or unavailable>`
+CI credits result: `<complete/incomplete>` · Human review: `<pending/complete>`
+FOSSA policy checks: `<pass/fail/not run; summarize separately from credits completeness>`
 
-| Package/version | Candidate or unresolved field | FOSSA match | Package/build evidence | Proposed disposition | Reviewer decision |
+| Package/version | Candidate, FOSSA name, source group, declared/discovered status | FOSSA match | Exact upstream and TA package/build evidence | Proposed disposition | Reviewer decision |
 | --- | --- | --- | --- | --- | --- |
-| `<name version>` | `<license; source group>` | `<path:lines or declaration>` | `<brief finding; link>` | `<proposal and rationale>` | `pending` |
+| `<name version>` | `<one license candidate; FOSSA name if different; licenses/otherLicenses; declared/discovered/unknown>` | `<path:lines or declaration; or explicit evidence gap>` | `<upstream artifact URL and checksum; same-run package artifact link and checksum; brief finding>` | `<one disposition and rationale>` | `pending` |
 
 Open questions: `<none or concise list>`
 Reviewer response: `<link to PR-thread reply, or pending>`
@@ -151,7 +165,7 @@ Final reviewer: `<GitHub handle from response/approval>`
 Final decision: `<confirmed or corrections requested; include decision date from GitHub>`
 ```
 
-Keep the table to candidates requiring review. Use a concise reason and links; put full license terms in the resolution diff or source. For a correction, replace the proposed value with the reviewer-confirmed disposition and preserve the correction rationale in the PR-thread reply or concise row note. Do not mark a row confirmed based on silence. The PR-thread reply records candidate-level confirmation/corrections; GitHub's approval records final sign-off on the updated diff. Do not require a second document or a separate artifact.
+Keep the table to candidates requiring review. Use a concise reason and links; put full license terms in the resolution diff or source. Keep one row per candidate so the thread response maps clearly to the decisions being confirmed. For a correction, replace the proposed value with the reviewer-confirmed disposition and preserve the correction rationale in the PR-thread reply or concise row note. Do not mark a row confirmed based on silence. The PR-thread reply records candidate-level confirmation/corrections; GitHub's approval records final sign-off on the updated diff. Do not require a second document or a separate artifact.
 
 Close the review only when every FOSSA candidate has a reasoned disposition, the chosen output license and complete text are supported by the exact version, and all applicable notices are represented. If an applicable multi-license result cannot fit the current output contract, report that as a workflow gap instead of marking the candidate set complete.
 
