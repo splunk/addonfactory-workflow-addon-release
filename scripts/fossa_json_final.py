@@ -148,7 +148,12 @@ def _evidence_candidate(candidate):
     if candidate["disposition"] not in ("main", "supporting", "inapplicable", "unresolved"):
         raise ValueError("Invalid candidate disposition")
     _text(candidate["reason"])
-    _validate_candidate_remedy(candidate)
+    if ("remedy" in candidate) != ("remedy_reason" in candidate):
+        raise ValueError("Candidate remedy and remedy_reason must be supplied together")
+    if "remedy" in candidate:
+        if candidate["remedy"] not in REMEDIES:
+            raise ValueError("Invalid candidate remedy")
+        _text(candidate["remedy_reason"])
     _references(candidate["references"])
     if "identification" in candidate and candidate["identification"] not in ("declared", "discovered", "unknown"):
         raise ValueError("Invalid candidate identification")
@@ -158,15 +163,6 @@ def _evidence_candidate(candidate):
             and candidate["file_matches_status"] not in ("provided", "not_returned", "not_applicable")):
         raise ValueError("Invalid candidate file match status")
     return identity
-
-
-def _validate_candidate_remedy(candidate):
-    if ("remedy" in candidate) != ("remedy_reason" in candidate):
-        raise ValueError("Candidate remedy and remedy_reason must be supplied together")
-    if "remedy" in candidate:
-        if candidate["remedy"] not in REMEDIES:
-            raise ValueError("Invalid candidate remedy")
-        _text(candidate["remedy_reason"])
 
 
 def _references(value):
@@ -291,7 +287,18 @@ def _draft_component(component):
     _fields(component, DRAFT_FIELDS | {"fossa_evidence"})
     for field in {"name", "version"} | REVIEW_FIELDS:
         _text(component[field])
-    _draft_metadata(component)
+    for field in ("description", "package_hash", "source", "download_url"):
+        if not isinstance(component[field], str):
+            raise ValueError("Invalid component metadata")
+    if component["dependency_kind"] not in ("direct", "deep"):
+        raise ValueError("Invalid dependency kind")
+    for field in ("authors", "dependency_paths", "notes", "file_matches", "notice_files", "license_candidates"):
+        if not isinstance(component[field], list):
+            raise ValueError("Invalid component evidence list")
+    if any(not isinstance(note, str) for note in component["notes"]):
+        raise ValueError("Invalid component notes")
+    if not isinstance(component["copyrights_by_license"], dict):
+        raise ValueError("Invalid copyrights by license")
     _draft_candidates(component["license_candidates"])
     if component["project_url"] is not None and not isinstance(component["project_url"], str):
         raise ValueError("Invalid project URL")
@@ -305,21 +312,6 @@ def _draft_component(component):
     dependency = dict(evidence, title=component["name"], version=component["version"],
                       projectUrl=component["project_url"])
     build_component(dependency, evidence["dependency_kind"])
-
-
-def _draft_metadata(component):
-    for field in ("description", "package_hash", "source", "download_url"):
-        if not isinstance(component[field], str):
-            raise ValueError("Invalid component metadata")
-    if component["dependency_kind"] not in ("direct", "deep"):
-        raise ValueError("Invalid dependency kind")
-    for field in ("authors", "dependency_paths", "notes", "file_matches", "notice_files", "license_candidates"):
-        if not isinstance(component[field], list):
-            raise ValueError("Invalid component evidence list")
-    if any(not isinstance(note, str) for note in component["notes"]):
-        raise ValueError("Invalid component notes")
-    if not isinstance(component["copyrights_by_license"], dict):
-        raise ValueError("Invalid copyrights by license")
 
 
 def _draft_candidates(candidates):

@@ -89,33 +89,45 @@ def _shape(value, notice=False):
         return False
     strings = required - {"project_url", "notices", "authors", "dependency_paths", "notes", "copyrights_by_license",
                          "notice_files", "file_matches", "license_candidates"}
-    if any(not isinstance(value[k], str) for k in strings) or not value["name"].strip():
+    if any(not isinstance(value[k], str) for k in strings):
+        return False
+    if not value["name"].strip() or (not notice and not value["version"].strip()):
         return False
     if notice:
         return "notice_text" not in value or isinstance(value["notice_text"], str)
-    return bool(value["version"].strip() and _component_shape(value))
-
-
-def _component_shape(value):
-    if value["dependency_kind"] not in ("direct", "deep", "unknown"):
+    if not isinstance(value["notices"], list):
         return False
-    if not isinstance(value["copyrights_by_license"], dict):
-        return False
-    list_fields = ("notices", "authors", "dependency_paths", "notes", "notice_files",
-                   "file_matches", "license_candidates")
-    if any(not isinstance(value[field], list) for field in list_fields):
-        return False
-    for field, item_type in (("authors", str), ("dependency_paths", str), ("notes", str)):
-        if any(not isinstance(item, item_type) for item in value[field]):
+    if not notice:
+        if (not isinstance(value["authors"], list)
+                or any(not isinstance(author, str) for author in value["authors"])
+                or not isinstance(value["dependency_paths"], list)
+                or any(not isinstance(path, str) for path in value["dependency_paths"])
+                or not isinstance(value["notes"], list)
+                or any(not isinstance(note, str) for note in value["notes"])
+                or not isinstance(value["copyrights_by_license"], dict)
+                or not isinstance(value["notice_files"], list)
+                or not isinstance(value["file_matches"], list)
+                or not isinstance(value["license_candidates"], list)
+                or value["dependency_kind"] not in ("direct", "deep", "unknown")):
             return False
-    return all(_candidate_shape(candidate) for candidate in value["license_candidates"])
+        if not all(_candidate_shape(candidate) for candidate in value["license_candidates"]):
+            return False
+    return True
 
 
 def _candidate_shape(candidate):
+    if not isinstance(candidate, dict):
+        return False
     required = {"name", "source_group", "identification", "license_text", "copyrights",
                 "file_matches", "file_matches_status", "review"}
-    if not isinstance(candidate, dict) or not required <= candidate.keys():
+    if not required <= candidate.keys():
         return False
+    if not _candidate_details_shape(candidate):
+        return False
+    return _review_shape(candidate["review"])
+
+
+def _candidate_details_shape(candidate):
     if not isinstance(candidate["name"], str) or not candidate["name"].strip():
         return False
     if candidate["source_group"] not in ("licenses", "otherLicenses"):
@@ -124,14 +136,13 @@ def _candidate_shape(candidate):
         return False
     if not isinstance(candidate["license_text"], str):
         return False
-    if (not isinstance(candidate["copyrights"], list)
-            or any(not isinstance(item, str) for item in candidate["copyrights"])):
+    if not isinstance(candidate["copyrights"], list) or any(not isinstance(item, str) for item in candidate["copyrights"]):
         return False
-    if not isinstance(candidate["file_matches"], list):
-        return False
-    if candidate["file_matches_status"] not in ("provided", "not_returned", "not_applicable"):
-        return False
-    review = candidate["review"]
+    return (isinstance(candidate["file_matches"], list)
+            and candidate["file_matches_status"] in ("provided", "not_returned", "not_applicable"))
+
+
+def _review_shape(review):
     return (isinstance(review, dict)
             and review.get("status") in ("recorded", "single_fossa_candidate", "pending")
             and review.get("disposition") in ("main", "supporting", "inapplicable", "unresolved")

@@ -232,10 +232,8 @@ def build_component(dependency: dict, kind: str) -> dict:
 
     entries, distinct, candidates, text_candidates = _native_candidates(dependency)
     license_candidates = _license_candidates(entries)
-    metadata = _component_metadata(dependency, license_candidates)
-    license_id = _single_license(distinct)
-    selected_attributions = _selected_attributions(entries, license_id)
-    license_text = _single_license_text(selected_attributions)
+    metadata = _package_metadata(dependency, license_candidates)
+    license_id, selected_attributions, license_text = _license_review_fields(entries, distinct)
 
     notices = _notice_files(dependency)
 
@@ -280,61 +278,49 @@ def build_component(dependency: dict, kind: str) -> dict:
     }
 
 
-def _component_metadata(dependency, license_candidates):
+def _package_metadata(dependency, license_candidates):
     copyrights_by_license = dependency.get("copyrightsByLicense") or {}
     if not isinstance(copyrights_by_license, dict):
         raise ValueError("Invalid FOSSA copyrightsByLicense")
-    _add_candidate_copyrights(license_candidates, copyrights_by_license)
-    metadata = {"description": dependency.get("description") or "",
-                "authors": dependency.get("authors") or [],
-                "package_hash": dependency.get("hash") or "",
-                "file_matches": dependency.get("fileMatches") or [],
-                "notes": dependency.get("notes") or [],
-                "copyrights_by_license": copyrights_by_license}
-    _validate_component_metadata(metadata)
-    return metadata
-
-
-def _add_candidate_copyrights(candidates, copyrights_by_license):
-    for candidate in candidates:
+    for candidate in license_candidates:
         values = copyrights_by_license.get(candidate["name"], []) or []
         if isinstance(values, str):
             values = [values]
         if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
             raise ValueError("Invalid FOSSA candidate copyrights")
         candidate["copyrights"] = values
-
-
-def _validate_component_metadata(metadata):
+    metadata = {"description": dependency.get("description") or "",
+                "authors": dependency.get("authors") or [],
+                "package_hash": dependency.get("hash") or "",
+                "file_matches": dependency.get("fileMatches") or [],
+                "notes": dependency.get("notes") or [],
+                "copyrights_by_license": copyrights_by_license}
     if not isinstance(metadata["description"], str) or not isinstance(metadata["package_hash"], str):
         raise ValueError("Invalid FOSSA package metadata")
-    if not isinstance(metadata["authors"], list) or any(not isinstance(author, str) for author in metadata["authors"]):
+    if not isinstance(metadata["authors"], list) or any(not isinstance(value, str) for value in metadata["authors"]):
         raise ValueError("Invalid FOSSA authors")
     if not isinstance(metadata["file_matches"], list):
         raise ValueError("Invalid FOSSA fileMatches")
-    if not isinstance(metadata["notes"], list) or any(not isinstance(note, str) for note in metadata["notes"]):
+    if not isinstance(metadata["notes"], list) or any(not isinstance(value, str) for value in metadata["notes"]):
         raise ValueError("Invalid FOSSA notes")
+    return metadata
 
 
-def _single_license(distinct):
-    if len(distinct) != 1:
-        return TBD
-    only = next(iter(distinct.values()))
-    return only if not COMPOUND.search(only) and only.casefold() != TBD.casefold() else TBD
-
-
-def _selected_attributions(entries, license_id):
-    if license_id == TBD:
-        return []
-    return [entry["attribution"] for group in GROUPS for entry in entries[group]
-            if isinstance(entry.get("attribution"), str) and entry["attribution"].strip()]
-
-
-def _single_license_text(attributions):
+def _license_review_fields(entries, distinct):
+    license_id = TBD
+    if len(distinct) == 1:
+        only = next(iter(distinct.values()))
+        if not COMPOUND.search(only) and only.casefold() != TBD.casefold():
+            license_id = only
+    attributions = []
+    if license_id != TBD:
+        attributions = [entry["attribution"] for group in GROUPS for entry in entries[group]
+                        if isinstance(entry.get("attribution"), str) and entry["attribution"].strip()]
+    license_text = TBD
     if (attributions and len({_normal(text) for text in attributions}) == 1
             and not has_unfilled_copyright_slot(attributions[0])):
-        return attributions[0]
-    return TBD
+        license_text = attributions[0]
+    return license_id, attributions, license_text
 
 
 def build_draft(report: dict, settings: dict, version: str, revision: str,
