@@ -22,7 +22,15 @@ import pytest
 
 from scripts.fossa_json_draft import build_draft
 from scripts.generate_draft_credits import REQUEST_OPTIONS, attribution_url
-from scripts.fossa_json_final import build_credits, load_config, validate_draft, verify_provenance
+from scripts.fossa_json_final import (
+    FINAL_FIELDS,
+    _metadata_addition,
+    build_credits,
+    load_config,
+    validate_draft,
+    verify_provenance,
+)
+from scripts.fossa_credits_validation import validate_public_credits
 
 
 REVISION = "a" * 40
@@ -129,7 +137,12 @@ def config(rule=None):
 
 
 def addition(**overrides):
-    value = {"name": "shipped-only", "version": "2.0", "license": "MIT",
+    value = {"name": "shipped-only", "version": "2.0", "description": "Shipped helper",
+             "authors": ["Example Maintainers"], "package_hash": "sha256:example",
+             "dependency_kind": "direct", "dependency_paths": ["shipped-only"],
+             "download_url": "https://example.org/shipped-only-2.0.tar.gz",
+             "notes": [], "copyrights_by_license": {"MIT": ["Copyright 2026 Example"]},
+             "notice_files": [], "file_matches": [], "license_candidates": [], "license": "MIT",
              "copyright_holder": "Copyright 2026 Example",
              "license_text": "Complete MIT license text", "project_url": "https://example.org/shipped",
              "notices": [], "reason": "Found in the published add-on archive",
@@ -146,10 +159,24 @@ def test_shipped_component_missing_from_fossa_is_added_from_same_config(trio, tm
     assert status == 0
     assert [(item["name"], item["version"]) for item in credits["components"]] == [
         ("example", "1.0"), ("shipped-only", "2.0")]
-    assert set(credits["components"][1]) == {"name", "version", "license",
-                                                  "copyright_holder", "license_text",
-                                                  "project_url", "notices"}
+    assert set(credits["components"][1]) == FINAL_FIELDS
     assert any(line.startswith("Added shipped-only 2.0:") for line in diagnostics)
+
+
+def test_python_metadata_addition_has_complete_public_schema_and_evidence():
+    observation = {"name": "metadata-only", "version": "1.2.3",
+                   "evidence": [{"path": "Example/lib/metadata_only-1.2.3.dist-info/METADATA"}]}
+    component = _metadata_addition(observation, {}, "a" * 64)
+
+    assert set(component) & FINAL_FIELDS == FINAL_FIELDS
+    assert component["source"] == "pip"
+    assert component["dependency_kind"] == "unknown"
+    assert component["copyright_holder"] == "Copyright holder not declared by upstream"
+    assert component["license"] == component["license_text"] == "TBD"
+    assert "metadata_only-1.2.3.dist-info/METADATA" in component["notes"][0]
+    credits = {"name": "Example TA", "version": "1.0", "disclaimer": "Example disclaimer",
+               "components": [{field: component[field] for field in FINAL_FIELDS}]}
+    assert not any(finding.code == "PUBLIC_SCHEMA" for finding in validate_public_credits(credits))
 
 
 def test_unresolved_addition_blocks_completion_and_is_written(trio, tmp_path):
@@ -398,8 +425,7 @@ def test_partial_overrides_and_notices_preserved(trio):
         result = credits["components"][0]
         assert status == 0 and diagnostics == []
         assert set(credits) == {"name", "version", "disclaimer", "components"}
-        assert set(result) == {"name", "version", "license", "copyright_holder", "license_text",
-                               "project_url", "notices"}
+        assert set(result) == FINAL_FIELDS
         assert result[field] == value
         assert result["notices"] == [{k: v for k, v in notice.items()
                                       if k not in ("reason", "source")}]
@@ -578,14 +604,12 @@ def test_final_cli_writes_on_one_and_zero(trio, tmp_path, capsys, monkeypatch):
     assert "helper" in capsys.readouterr().err
     incomplete = json.loads(output.read_text())
     assert "provenance" not in incomplete
-    assert set(incomplete["components"][0]) == {"name", "version", "license",
-                                               "copyright_holder", "license_text", "project_url", "notices"}
+    assert set(incomplete["components"][0]) == FINAL_FIELDS
     rules.write_text(json.dumps(config(reviewed_rule(notices=[]))))
     assert main(args) == 0
     result = json.loads(output.read_text())
     assert result["name"] == "Example TA"
-    assert set(result["components"][0]) == {"name", "version", "license",
-                                           "copyright_holder", "license_text", "project_url", "notices"}
+    assert set(result["components"][0]) == FINAL_FIELDS
     assert result["components"][0]["notices"] == []
     assert not list(output_dir.glob("*.tmp"))
     monkeypatch.chdir(output_dir)

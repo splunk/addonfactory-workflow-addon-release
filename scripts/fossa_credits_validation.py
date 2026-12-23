@@ -108,7 +108,7 @@ def _shape(value, notice=False):
                 or not isinstance(value["notice_files"], list)
                 or not isinstance(value["file_matches"], list)
                 or not isinstance(value["license_candidates"], list)
-                or value["dependency_kind"] not in ("direct", "deep")):
+                or value["dependency_kind"] not in ("direct", "deep", "unknown")):
             return False
         for candidate in value["license_candidates"]:
             if (not isinstance(candidate, dict)

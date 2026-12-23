@@ -542,7 +542,8 @@ def _append_additions(components, diagnostics, seen, additions):
         label = f"{identity[0]} {identity[1]}"
         component = _apply_rule(addition, {})
         components.append(component)
-        diagnostics.append(f"Added {label}: {addition['reason']} (Source: {addition['source']})")
+        source = addition.get("_evidence_source", addition["source"])
+        diagnostics.append(f"Added {label}: {addition['reason']} (Source: {source})")
         reasons = _addition_reasons(addition, component)
         diagnostics.extend(f"Unresolved {label}: {reason}" for reason in reasons)
         if reasons:
@@ -615,13 +616,23 @@ def _metadata_addition(observation, rules, digest):
     if len(matches) > 1:
         raise ValueError(f"Ambiguous Python metadata resolution: {name} {version}")
     rule = matches[0] if matches else {}
-    addition = dict(name=name, version=version, license="TBD", copyright_holder="TBD",
-                    license_text="TBD", project_url=None, notices=[])
-    addition.update({field: rule[field] for field in FINAL_FIELDS - {"name", "version"} if field in rule})
+    metadata_paths = [o["path"] for o in observation["evidence"]]
+    evidence_source = f"SPL SHA256 {digest}; " + "; ".join(metadata_paths)
+    addition = dict(
+        name=name, version=version, description="", authors=[], package_hash="", source="pip",
+        dependency_kind="unknown", dependency_paths=[], download_url="",
+        notes=[f"Found in packaged Python metadata at {', '.join(metadata_paths)}; artifact SHA256 {digest}. "
+               "Dependency path and FOSSA license evidence were unavailable."],
+        copyrights_by_license={}, notice_files=[], file_matches=[], license_candidates=[],
+        license="TBD", copyright_holder="Copyright holder not declared by upstream",
+        license_text="TBD", project_url=None, notices=[],
+    )
+    addition.update({field: rule[field] for field in FINAL_FIELDS - {"name", "version", "source"}
+                     if field in rule})
     addition.update(name=rule.get("public_name", name), ecosystem="pip", _source_names=[name],
                     _from_python_metadata=True,
                     reason="Python distribution found in packaged metadata but absent from input rows",
-                    source=f"SPL SHA256 {digest}; " + "; ".join(o["path"] for o in observation["evidence"]))
+                    _evidence_source=evidence_source)
     return addition
 
 

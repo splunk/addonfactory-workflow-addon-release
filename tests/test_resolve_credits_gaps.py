@@ -139,7 +139,8 @@ def test_missing_or_invalid_release_config_does_not_fall_back_or_modify_draft(tm
 
 
 def test_prefill_is_idempotent_and_keeps_notice_applicability_for_review(tmp_path, capsys):
-    notice = {"name": "helper", "license": "MIT", "copyright_holder": "",
+    notice = {"name": "helper", "license": "MIT",
+              "copyright_holder": "Copyright holder not declared by upstream",
               "license_text": "Full helper terms", "reason": "Distribution pending",
               "source": "https://example.org/helper/LICENSE", "applicability": "unresolved"}
     write_rules(tmp_path, rule(notices=[notice]), rule("changed", "2.0"), rule("new"))
