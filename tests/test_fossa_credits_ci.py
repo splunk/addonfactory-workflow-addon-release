@@ -24,6 +24,7 @@ from scripts import ci_generate_fossa_credits as ci_credits
 from scripts.fossa_credits_validation import validate_public_credits
 from scripts.fossa_json_final import build_credits, load_config, verify_provenance
 from scripts.fossa_json_common import attribution_url
+from scripts.fossa_review_queue import render_candidate_review
 from scripts.generate_draft_credits import write_draft_artifacts
 from scripts import publish_fossa_credits as publish_credits
 
@@ -127,7 +128,7 @@ class CreditsGenerationTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertTrue(any(item.startswith("Unresolved example-library 1.2.3:") for item in diagnostics))
 
-    def test_reviewed_empty_copyright_holder_completes_generation(self):
+    def test_reviewed_missing_copyright_uses_required_fallback(self):
         with tempfile.TemporaryDirectory() as temporary:
             _, _, canonical = self._canonical_example(Path(temporary))
             config = {
@@ -138,7 +139,7 @@ class CreditsGenerationTests(unittest.TestCase):
                     "reason": "Reviewed upstream package; no copyright holder is declared.",
                     "source": "https://example.org/example-library/tree/v1.2.3/LICENSE",
                     "license": "MIT",
-                    "copyright_holder": "",
+                    "copyright_holder": "Copyright holder not declared by upstream",
                     "license_text": "MIT License",
                 }],
                 "exclusions": [],
@@ -147,12 +148,31 @@ class CreditsGenerationTests(unittest.TestCase):
             credits, diagnostics, status = build_credits(canonical, config)
 
         self.assertEqual(status, 0)
-        self.assertEqual(credits["components"][0]["copyright_holder"], "")
+        self.assertEqual(credits["components"][0]["copyright_holder"],
+                         "Copyright holder not declared by upstream")
         self.assertNotIn("COPYRIGHT_EMPTY", "\n".join(diagnostics))
-        self.assertTrue(any(
+        self.assertFalse(any(
             finding.code == "COPYRIGHT_EMPTY"
             for finding in validate_public_credits(credits)
         ))
+
+    def test_blank_copyright_override_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            _, _, canonical = self._canonical_example(Path(temporary))
+            config = {
+                "schema_version": 1,
+                "resolutions": [{
+                    "name": "example-library", "version": "1.2.3",
+                    "reason": "Reviewed upstream package.",
+                    "source": "https://example.org/example-library/LICENSE",
+                    "license": "MIT", "copyright_holder": "", "license_text": "MIT License",
+                }],
+                "exclusions": [],
+            }
+            config_path = Path(temporary) / "resolutions.json"
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_config(config_path)
 
     def test_renamed_component_keeps_diagnostic_blocker_in_review_queue(self):
         notice_files = [{
@@ -183,6 +203,7 @@ class CreditsGenerationTests(unittest.TestCase):
 
             credits, diagnostics, status = build_credits(canonical, config)
             queue = ci_credits.pending_reviews(credits, diagnostics)
+            review_index = render_candidate_review(credits)
 
         self.assertEqual(status, 1)
         self.assertIn("Renamed Example Library", [item[0] for item in queue])
@@ -190,6 +211,8 @@ class CreditsGenerationTests(unittest.TestCase):
             "notice review required" in field
             for _, _, fields in queue for field in fields
         ))
+        self.assertIn("single_fossa_candidate", review_index)
+        self.assertIn("single_candidate_no_additional_remedy", review_index)
 
     def test_rejects_scope_changes_outside_ci_contract(self):
         with self.assertRaisesRegex(ValueError, "package inventory comparison"):
@@ -237,6 +260,7 @@ class CreditsGenerationTests(unittest.TestCase):
                 stack.enter_context(patch.object(ci_credits, "pending_reviews", return_value=[
                     ("sample", "4.5.6", ["license"]),
                 ]))
+                stack.enter_context(patch.object(ci_credits, "render_candidate_review", return_value="candidate review\n"))
                 status = ci_credits.generate(args)
 
             self.assertEqual(status, 1)
@@ -295,6 +319,34 @@ class ReleaseDocsTests(unittest.TestCase):
 
             publish_credits.prepare(args)
             self.assertEqual(index.read_text(encoding="utf-8"), content)
+
+    def test_release_publisher_preserves_candidate_metadata_json(self):
+        generated = json.dumps({
+            "components": [{
+                "name": "example", "version": "1.0", "package_hash": "sha256:abc",
+                "dependency_kind": "direct", "dependency_paths": ["example"],
+                "license_candidates": [{
+                    "name": "MIT", "source_group": "licenses", "identification": "unknown",
+                    "license_text": "MIT terms", "file_matches": [],
+                    "file_matches_status": "not_returned",
+                    "review": {
+                        "status": "recorded", "disposition": "main",
+                        "reason": "Reviewed candidate", "remedy": "ta_resolution",
+                        "remedy_reason": "TA credits record is the remedy.", "references": ["LICENSE"],
+                    },
+                }],
+            }],
+        }, ensure_ascii=False).encode() + b"\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            repo, artifacts, index = self._fixture(Path(temporary), generated=generated)
+            args = Namespace(version="1.2.3", expected_revision="a" * 40,
+                             ta_repo=repo, artifacts=artifacts)
+
+            publish_credits.prepare(args)
+
+            destination = repo / "docs/thirdpartycredits/Example_TA-1.2.3-credits.json"
+            self.assertEqual(destination.read_bytes(), generated)
+            self.assertIn("Example_TA-1.2.3-credits.json", index.read_text(encoding="utf-8"))
 
     def test_refuses_different_same_version_output(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -165,6 +165,35 @@ def _native_candidates(dependency):
     return entries, distinct, candidates, text_candidates
 
 
+def _license_candidates(entries):
+    """Expose every native license candidate with its FOSSA source group."""
+    candidates = []
+    for group in GROUPS:
+        for entry in entries[group]:
+            # Preserve candidate-specific matches only. A dependency-wide
+            # match list cannot safely be attributed to every license.
+            matches = entry.get("fileMatches", [])
+            if matches is None:
+                matches = []
+            if not isinstance(matches, list):
+                raise ValueError(f"Invalid FOSSA {group} fileMatches")
+            identification = entry.get("identification", entry.get("type", "unknown"))
+            if identification not in ("declared", "discovered"):
+                identification = "unknown"
+            candidates.append({
+                "name": entry["name"].strip(),
+                "source_group": group,
+                "identification": identification,
+                "license_text": entry.get("attribution") or "",
+                "copyrights": [],
+                "file_matches": matches,
+                "file_matches_status": "provided" if matches else (
+                    "not_applicable" if identification == "declared" else "not_returned"
+                ),
+            })
+    return candidates
+
+
 def _notice_files(dependency):
     """Validate complete notice evidence without discarding native fields."""
     notices = _list(dependency.get("noticeFiles"), "noticeFiles")
@@ -202,6 +231,34 @@ def build_component(dependency: dict, kind: str) -> dict:
         raise ValueError("Invalid FOSSA dependencyPaths")
 
     entries, distinct, candidates, text_candidates = _native_candidates(dependency)
+    license_candidates = _license_candidates(entries)
+    copyrights_by_license = dependency.get("copyrightsByLicense", {})
+    if copyrights_by_license is None:
+        copyrights_by_license = {}
+    if not isinstance(copyrights_by_license, dict):
+        raise ValueError("Invalid FOSSA copyrightsByLicense")
+    for candidate in license_candidates:
+        values = copyrights_by_license.get(candidate["name"], [])
+        if values is None:
+            values = []
+        if isinstance(values, str):
+            values = [values]
+        if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+            raise ValueError("Invalid FOSSA candidate copyrights")
+        candidate["copyrights"] = values
+    description = dependency.get("description") or ""
+    authors = dependency.get("authors") or []
+    package_hash = dependency.get("hash") or ""
+    file_matches = dependency.get("fileMatches") or []
+    notes = dependency.get("notes") or []
+    if not isinstance(description, str) or not isinstance(package_hash, str):
+        raise ValueError("Invalid FOSSA package metadata")
+    if not isinstance(authors, list) or any(not isinstance(author, str) for author in authors):
+        raise ValueError("Invalid FOSSA authors")
+    if not isinstance(file_matches, list):
+        raise ValueError("Invalid FOSSA fileMatches")
+    if not isinstance(notes, list) or any(not isinstance(note, str) for note in notes):
+        raise ValueError("Invalid FOSSA notes")
 
     license_id = TBD
     if len(distinct) == 1:
@@ -226,6 +283,18 @@ def build_component(dependency: dict, kind: str) -> dict:
     return {
         "name": name,
         "version": version,
+        "description": description,
+        "authors": authors,
+        "package_hash": package_hash,
+        "source": dependency["source"],
+        "dependency_kind": kind,
+        "dependency_paths": paths,
+        "download_url": download_url or "",
+        "notes": notes,
+        "copyrights_by_license": copyrights_by_license,
+        "notice_files": notices,
+        "file_matches": file_matches,
+        "license_candidates": license_candidates,
         "license": license_id,
         "copyright_holder": _copyright_holder(notices, selected_attributions),
         "license_text": license_text,
@@ -239,8 +308,14 @@ def build_component(dependency: dict, kind: str) -> dict:
             "source": dependency["source"],
             "downloadUrl": download_url,
             "dependencyPaths": paths,
+            "notes": notes,
             "licenses": entries["licenses"],
             "otherLicenses": entries["otherLicenses"],
+            "description": description,
+            "authors": authors,
+            "hash": package_hash,
+            "copyrightsByLicense": copyrights_by_license,
+            "fileMatches": file_matches,
             "noticeFiles": notices,
         },
     }

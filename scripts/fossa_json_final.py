@@ -37,11 +37,15 @@ except ImportError:  # Direct script imports.
 
 
 REVIEW_FIELDS = {"license", "copyright_holder", "license_text"}
-DRAFT_FIELDS = {"name", "version", "license", "copyright_holder", "license_text",
-                "licenses_to_verify", "licenses_text_to_verify", "project_url", "notices"}
+DRAFT_FIELDS = {"name", "version", "description", "authors", "package_hash", "source",
+                "dependency_kind", "dependency_paths", "download_url", "copyrights_by_license",
+                "notes", "notice_files", "file_matches", "license_candidates", "license", "copyright_holder",
+                "license_text", "licenses_to_verify", "licenses_text_to_verify", "project_url", "notices"}
 FINAL_FIELDS = DRAFT_FIELDS - {"licenses_to_verify", "licenses_text_to_verify"}
 PUBLIC_NOTICE_FIELDS = {"name", "license", "copyright_holder", "license_text", "notice_text"}
 NOTICE_APPLICABILITY = {"confirmed", "unresolved", "not_shipped"}
+REMEDIES = {"fossa_correction", "fossa_conclusion", "ta_resolution",
+            "policy_review", "unresolved_escalate"}
 PROVENANCE_FIELDS = {"fossa_project_locator", "revision", "raw_sha256", "raw_report_file",
                      "request_metadata_file"}
 EMPTY_VALUES = {"none", "n/a", "noassertion", "unknown", "tbd"}
@@ -86,10 +90,6 @@ def _identity(rule):
 
 
 def _override(field, value):
-    # An explicit empty copyright override records a completed upstream review
-    # that found no holder declaration. Missing/unreviewed fields remain TBD.
-    if field == "copyright_holder" and value == "":
-        return
     text = _text(value)
     if text.casefold() in EMPTY_VALUES:
         raise ValueError("Override must resolve the field")
@@ -128,7 +128,8 @@ def _evidence(value):
     _fields(value, {"candidates", "copyright_sources", "distribution_findings"})
     identities = set()
     for candidate in _array(value["candidates"]):
-        _fields(candidate, {"source_group", "name", "disposition", "reason", "references"})
+        _fields(candidate, {"source_group", "name", "disposition", "reason", "references"},
+                {"identification", "file_matches", "file_matches_status", "remedy", "remedy_reason"})
         identity = (_text(candidate["source_group"]), _text(candidate["name"]).casefold())
         if candidate["source_group"] not in GROUPS or identity in identities:
             raise ValueError("Invalid or duplicate native candidate")
@@ -136,7 +137,20 @@ def _evidence(value):
         if candidate["disposition"] not in ("main", "supporting", "inapplicable", "unresolved"):
             raise ValueError("Invalid candidate disposition")
         _text(candidate["reason"])
+        if ("remedy" in candidate) != ("remedy_reason" in candidate):
+            raise ValueError("Candidate remedy and remedy_reason must be supplied together")
+        if "remedy" in candidate:
+            if candidate["remedy"] not in REMEDIES:
+                raise ValueError("Invalid candidate remedy")
+            _text(candidate["remedy_reason"])
         _references(candidate["references"])
+        if "identification" in candidate and candidate["identification"] not in ("declared", "discovered", "unknown"):
+            raise ValueError("Invalid candidate identification")
+        if "file_matches" in candidate and not isinstance(candidate["file_matches"], list):
+            raise ValueError("Invalid candidate file matches")
+        if ("file_matches_status" in candidate
+                and candidate["file_matches_status"] not in ("provided", "not_returned", "not_applicable")):
+            raise ValueError("Invalid candidate file match status")
     _strings(value["copyright_sources"])
     for finding in _array(value["distribution_findings"]):
         _fields(finding, {"finding", "references"})
@@ -265,9 +279,35 @@ def _candidates(value, text=False):
 def _draft_component(component):
     _fields(component, DRAFT_FIELDS | {"fossa_evidence"})
     for field in {"name", "version"} | REVIEW_FIELDS:
-        if field == "copyright_holder" and component[field] == "":
-            continue
         _text(component[field])
+    for field in ("description", "package_hash", "source", "download_url"):
+        if not isinstance(component[field], str):
+            raise ValueError("Invalid component metadata")
+    if component["dependency_kind"] not in ("direct", "deep"):
+        raise ValueError("Invalid dependency kind")
+    for field in ("authors", "dependency_paths", "notes", "file_matches", "notice_files", "license_candidates"):
+        if not isinstance(component[field], list):
+            raise ValueError("Invalid component evidence list")
+    if any(not isinstance(note, str) for note in component["notes"]):
+        raise ValueError("Invalid component notes")
+    if not isinstance(component["copyrights_by_license"], dict):
+        raise ValueError("Invalid copyrights by license")
+    for candidate in component["license_candidates"]:
+        _fields(candidate, {"name", "source_group", "identification", "license_text",
+                            "copyrights", "file_matches", "file_matches_status"})
+        _text(candidate["name"])
+        if candidate["source_group"] not in GROUPS:
+            raise ValueError("Invalid license candidate source group")
+        if candidate["identification"] not in ("declared", "discovered", "unknown"):
+            raise ValueError("Invalid license candidate identification")
+        if not isinstance(candidate["license_text"], str):
+            raise ValueError("Invalid candidate license text")
+        if not isinstance(candidate["copyrights"], list) or any(not isinstance(item, str) for item in candidate["copyrights"]):
+            raise ValueError("Invalid candidate copyrights")
+        if not isinstance(candidate["file_matches"], list):
+            raise ValueError("Invalid candidate file matches")
+        if candidate["file_matches_status"] not in ("provided", "not_returned", "not_applicable"):
+            raise ValueError("Invalid candidate file match status")
     if component["project_url"] is not None and not isinstance(component["project_url"], str):
         raise ValueError("Invalid project URL")
     _candidates(component["licenses_to_verify"])
@@ -275,7 +315,8 @@ def _draft_component(component):
     _notices(component["notices"])
     evidence = component["fossa_evidence"]
     _fields(evidence, {"dependency_kind", "package", "source", "downloadUrl", "dependencyPaths",
-                       "licenses", "otherLicenses", "noticeFiles"})
+                       "licenses", "otherLicenses", "description", "authors", "hash", "notes",
+                       "copyrightsByLicense", "fileMatches", "noticeFiles"})
     # Reuse the native dependency validator without importing the CSV processor.
     dependency = dict(evidence, title=component["name"], version=component["version"],
                       projectUrl=component["project_url"])
@@ -366,6 +407,55 @@ def verify_provenance(draft: dict, draft_path: Path) -> dict:
     return expected
 
 
+def _public_license_candidates(component, rule):
+    decisions = {}
+    for decision in rule.get("evidence", {}).get("candidates", []):
+        decisions[(decision["source_group"], decision["name"].strip().casefold())] = decision
+    candidates = []
+    native = component["license_candidates"]
+    for candidate in native:
+        result = deepcopy(candidate)
+        decision = decisions.get((candidate["source_group"], candidate["name"].strip().casefold()))
+        if decision is not None:
+            result["identification"] = decision.get("identification", result["identification"])
+            if "file_matches" in decision:
+                result["file_matches"] = deepcopy(decision["file_matches"])
+                result["file_matches_status"] = "provided" if decision["file_matches"] else "not_returned"
+            if "file_matches_status" in decision:
+                result["file_matches_status"] = decision["file_matches_status"]
+            result["review"] = {
+                "status": "recorded",
+                "disposition": decision["disposition"],
+                "reason": decision["reason"],
+                "remedy": decision.get("remedy", "ta_resolution"),
+                "remedy_reason": decision.get(
+                    "remedy_reason",
+                    "Legacy candidate decision predates structured remedies; treated as a TA resolution.",
+                ),
+                "references": deepcopy(decision["references"]),
+            }
+        elif len(native) == 1 and component["license"] == candidate["name"]:
+            result["review"] = {
+                "status": "single_fossa_candidate",
+                "disposition": "main",
+                "reason": "FOSSA returned one candidate for this component; no multi-candidate resolution was required.",
+                "remedy": "single_candidate_no_additional_remedy",
+                "remedy_reason": "The candidate is the only FOSSA candidate; the component-level license and attribution resolution is the applicable remedy.",
+                "references": [],
+            }
+        else:
+            result["review"] = {
+                "status": "pending",
+                "disposition": "unresolved",
+                "reason": "No exact-version reviewer disposition is recorded for this candidate.",
+                "remedy": "unresolved_escalate",
+                "remedy_reason": "The candidate has no exact-version reviewer record.",
+                "references": [],
+            }
+        candidates.append(result)
+    return candidates
+
+
 def _apply_rule(component, rule):
     result = {key: deepcopy(value) for key, value in component.items() if key in FINAL_FIELDS}
     for field in sorted(REVIEW_FIELDS | {"notices"}):
@@ -375,6 +465,7 @@ def _apply_rule(component, rule):
         result["name"] = rule["public_name"]
     if "project_url" in rule:
         result["project_url"] = rule["project_url"]
+    result["license_candidates"] = _public_license_candidates(result, rule)
     result["notices"] = [
         {key: value for key, value in notice.items() if key in PUBLIC_NOTICE_FIELDS}
         for notice in result["notices"]
@@ -534,8 +625,8 @@ def _metadata_addition(observation, rules, digest):
     return addition
 
 
-def _publication_diagnostics(credits, labels, reviewed_empty_copyrights=()):
-    findings = validate_public_credits(credits, reviewed_empty_copyrights)
+def _publication_diagnostics(credits, labels):
+    findings = validate_public_credits(credits)
     diagnostics = []
     for finding in findings:
         prefix = "Warning: " if finding.severity == "warning" else "Unresolved "
@@ -562,21 +653,8 @@ def _artifact_scope(component, result, rule, exclusion, artifact, source_label, 
     return True, 0
 
 
-def _record_reviewed_empty_copyrights(result, rule, component_index, reviewed_empty_copyrights):
-    if rule.get("copyright_holder") == "" and result["copyright_holder"] == "":
-        reviewed_empty_copyrights.add((component_index, None))
-    reviewed_notice_names = {
-        notice["name"] for notice in rule.get("notices", [])
-        if notice.get("copyright_holder") == ""
-    }
-    for notice_index, notice in enumerate(result["notices"]):
-        if (notice["name"] in reviewed_notice_names
-                and notice.get("copyright_holder") == ""):
-            reviewed_empty_copyrights.add((component_index, notice_index))
-
-
 def _append_component(component, resolutions, exclusions, artifact, config,
-                      diagnostics, components, labels, seen, reviewed_empty_copyrights):
+                      diagnostics, components, labels, seen):
     identity = (component["name"], component["version"])
     seen.add(identity)
     source_label = f"{identity[0]} {identity[1]}"
@@ -593,7 +671,6 @@ def _append_component(component, resolutions, exclusions, artifact, config,
     if not included:
         return status
     component_index = len(components)
-    _record_reviewed_empty_copyrights(result, rule, component_index, reviewed_empty_copyrights)
     reasons = _component_reasons(component, result, rule) + _version_review_reasons(identity, config)
     diagnostics.extend(f"Unresolved {label}: {reason}" for reason in reasons)
     if reasons:
@@ -619,11 +696,10 @@ def build_credits(draft: dict, config: dict, artifact=None) -> Tuple[dict, List[
     components = []
     status = 0
     labels = []
-    reviewed_empty_copyrights = set()
     for component in draft["components"]:
         status |= _append_component(
             component, resolutions, exclusions, artifact, config, diagnostics,
-            components, labels, seen, reviewed_empty_copyrights,
+            components, labels, seen,
         )
     metadata_additions = artifact_python_additions(draft, config, artifact)
     additions, addition_status = _included_additions(config.get("additions", []) + metadata_additions,
@@ -635,9 +711,7 @@ def build_credits(draft: dict, config: dict, artifact=None) -> Tuple[dict, List[
             diagnostics.append(f"Warning: unmatched {kind} rule: {name} {version}")
     credits = {field: draft[field] for field in ("name", "version", "disclaimer")}
     credits["components"] = components
-    public_diagnostics, public_status = _publication_diagnostics(
-        credits, labels, reviewed_empty_copyrights,
-    )
+    public_diagnostics, public_status = _publication_diagnostics(credits, labels)
     diagnostics.extend(public_diagnostics)
     status |= public_status
     return credits, diagnostics, status

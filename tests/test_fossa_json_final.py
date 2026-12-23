@@ -202,7 +202,8 @@ def test_curly_templates_are_rejected_in_rules_additions_and_notices(tmp_path, f
 
 def evidence():
     return {"candidates": [{"source_group": "otherLicenses", "name": "MIT",
-                "disposition": "unresolved", "reason": "Need artifact", "references": ["exact ref"]}],
+                "disposition": "unresolved", "reason": "Need artifact", "references": ["exact ref"],
+                "remedy": "unresolved_escalate", "remedy_reason": "Evidence is missing."}],
             "copyright_sources": ["exact LICENSE"],
             "distribution_findings": [{"finding": "Ships helper", "references": ["TA path"]}]}
 
@@ -222,10 +223,16 @@ def test_structured_evidence_validation(tmp_path):
     for disposition in ("main", "supporting", "inapplicable", "unresolved"):
         rule["evidence"]["candidates"][0]["disposition"] = disposition
         assert load_config(config_file(tmp_path, config(rule))) == config(rule)
+    legacy = evidence()
+    legacy["candidates"][0].pop("remedy")
+    legacy["candidates"][0].pop("remedy_reason")
+    rule["evidence"] = legacy
+    assert load_config(config_file(tmp_path, config(rule))) == config(rule)
     bad = []
     for field, value in (("source_group", "declared"), ("disposition", "excluded"),
                          ("reason", " "), ("name", None), ("references", []),
-                         ("references", [""]), ("unknown", True)):
+                         ("references", [""]), ("remedy", "guess"),
+                         ("remedy_reason", " "), ("unknown", True)):
         item = evidence()
         item["candidates"][0][field] = value
         bad.append(item)
@@ -459,9 +466,13 @@ def test_unresolved_evidence_or_unreviewed_notice_exits_one(trio):
 
     rule = reviewed_rule(notices=[], evidence=evidence())
     candidate = rule["evidence"]["candidates"][0]
-    candidate.update(source_group="licenses", name="mit", disposition="main")
-    _, _, status = build_credits(draft, config(rule))
+    candidate.update(source_group="licenses", name="mit", disposition="main",
+                     remedy="ta_resolution", remedy_reason="The TA credits row uses this license.")
+    credits, _, status = build_credits(draft, config(rule))
     assert status == 0  # The full native MIT candidate still requires a decision after auto-selection.
+    reviewed_candidate = credits["components"][0]["license_candidates"][0]
+    assert reviewed_candidate["review"]["remedy"] == "ta_resolution"
+    assert reviewed_candidate["review"]["remedy_reason"] == "The TA credits row uses this license."
     for mutation, expected in (("unresolved", "unresolved"), ("missing", "missing"), ("extra", "extra")):
         changed = deepcopy(rule)
         candidates = changed["evidence"]["candidates"]

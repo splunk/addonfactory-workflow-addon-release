@@ -25,7 +25,21 @@ from pathlib import Path
 def component(**fields):
     value = dict(name="example", version="1.0", license="MIT",
                  copyright_holder="Copyright 2026 Example", license_text="MIT terms",
-                 project_url="https://example.org", notices=[])
+                 description="Example package", authors=["Example Author"],
+                 package_hash="sha256:example", source="pip", dependency_kind="direct",
+                 dependency_paths=["example"], download_url="https://example.org/pkg.whl",
+                 notes=[], copyrights_by_license={"MIT": ["Copyright 2026 Example"]},
+                 notice_files=[], file_matches=[],
+                 license_candidates=[{
+                     "name": "MIT", "source_group": "licenses", "identification": "unknown",
+                     "license_text": "MIT terms", "copyrights": ["Copyright 2026 Example"],
+                     "file_matches": [], "file_matches_status": "not_returned",
+                     "review": {"status": "single_fossa_candidate", "disposition": "main",
+                                "reason": "Only FOSSA candidate.",
+                                "remedy": "single_candidate_no_additional_remedy",
+                                "remedy_reason": "The component-level resolution applies.",
+                                "references": []},
+                 }], project_url="https://example.org", notices=[])
     value.update(fields)
     return value
 

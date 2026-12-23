@@ -141,6 +141,36 @@ def test_lodash_and_arrow_keep_named_candidates():
     assert components[1]["fossa_evidence"]["dependency_kind"] == "deep"
 
 
+def test_candidate_metadata_preserves_source_group_without_inventing_identification():
+    item = dependency(
+        "example", "1.0", [attribution("MIT", "MIT terms")],
+        other=[attribution("BSD-3-Clause", "BSD terms")],
+    )
+    item.update(
+        description="Example package", authors=["Example Author"], hash="sha256:abc",
+        notes=["FOSSA note"], fileMatches=[{"path": "LICENSE", "lines": [1, 3]}],
+        copyrightsByLicense={"MIT": ["Copyright Example Author"]},
+    )
+    item["licenses"][0]["fileMatches"] = [{"path": "package.json", "lines": [4, 4]}]
+
+    component = converter().build_component(item, "direct")
+
+    declared, discovered = component["license_candidates"]
+    assert declared["source_group"] == "licenses"
+    assert declared["identification"] == "unknown"
+    assert declared["file_matches"] == [{"path": "package.json", "lines": [4, 4]}]
+    assert declared["file_matches_status"] == "provided"
+    assert discovered["source_group"] == "otherLicenses"
+    assert discovered["identification"] == "unknown"
+    assert discovered["file_matches"] == []
+    assert discovered["file_matches_status"] == "not_returned"
+    assert discovered["license_text"] == "BSD terms"
+    assert component["description"] == "Example package"
+    assert component["authors"] == ["Example Author"]
+    assert component["package_hash"] == "sha256:abc"
+    assert component["notes"] == ["FOSSA note"]
+
+
 def test_singleton_and_with_exception():
     item = dependency(licenses=[attribution(" Apache-2.0 WITH LLVM-exception ", "Terms\r\nLine\r\n")],
                       other=[attribution("apache-2.0 with llvm-exception", "Terms\nLine\n")])

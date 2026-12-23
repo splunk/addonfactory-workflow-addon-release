@@ -22,8 +22,14 @@ from urllib.parse import urlsplit
 
 DATA = Path(__file__).parent / "data/credits-validation"
 ROOT_FIELDS = {"name", "version", "disclaimer", "components"}
-COMPONENT_FIELDS = {"name", "version", "license", "copyright_holder", "license_text", "project_url", "notices"}
+COMPONENT_FIELDS = {
+    "name", "version", "description", "authors", "package_hash", "source",
+    "dependency_kind", "dependency_paths", "download_url", "notes", "copyrights_by_license",
+    "notice_files", "file_matches", "license_candidates", "license", "copyright_holder",
+    "license_text", "project_url", "notices",
+}
 NOTICE_FIELDS = {"name", "license", "copyright_holder", "license_text"}
+COPYRIGHT_FALLBACK = "Copyright holder not declared by upstream"
 APPENDIX = re.compile(r"(?:APPENDIX:\s*)?How to apply the Apache License to your work", re.I)
 
 
@@ -57,15 +63,14 @@ def valid_project_url(value):
         return False
 
 
-def _legal_findings(value, identifiers, apache, index, notice=None,
-                    allow_empty_copyright=False):
+def _legal_findings(value, identifiers, apache, index, notice=None):
     result = []
     def add(code, message, field):
         result.append(Finding(code, message, field, component_index=index, notice_index=notice))
     if value["license"] not in identifiers:
         add("SPDX_IDENTIFIER", "expected one recognized SPDX license identifier; preserve obligations for review", "license")
-    if not value["copyright_holder"].strip() and not allow_empty_copyright:
-        add("COPYRIGHT_EMPTY", "public copyright holder is empty; retain verified attribution or the reviewed absence statement", "copyright_holder")
+    if not value["copyright_holder"].strip():
+        add("COPYRIGHT_EMPTY", f"public copyright holder is empty; use verified attribution or {COPYRIGHT_FALLBACK!r}", "copyright_holder")
     text = value["license_text"].strip()
     if re.fullmatch(r"https?://\S+", text):
         add("LICENSE_URL_ONLY", "license text is only a URL", "license_text")
@@ -82,14 +87,54 @@ def _shape(value, notice=False):
     optional = {"notice_text"} if notice else set()
     if not required <= value.keys() or value.keys() - required - optional:
         return False
-    strings = required - {"project_url", "notices"}
+    strings = required - {"project_url", "notices", "authors", "dependency_paths", "notes", "copyrights_by_license",
+                         "notice_files", "file_matches", "license_candidates"}
     if any(not isinstance(value[k], str) for k in strings):
         return False
     if not value["name"].strip() or (not notice and not value["version"].strip()):
         return False
     if notice:
         return "notice_text" not in value or isinstance(value["notice_text"], str)
-    return isinstance(value["notices"], list)
+    if not isinstance(value["notices"], list):
+        return False
+    if not notice:
+        if (not isinstance(value["authors"], list)
+                or any(not isinstance(author, str) for author in value["authors"])
+                or not isinstance(value["dependency_paths"], list)
+                or any(not isinstance(path, str) for path in value["dependency_paths"])
+                or not isinstance(value["notes"], list)
+                or any(not isinstance(note, str) for note in value["notes"])
+                or not isinstance(value["copyrights_by_license"], dict)
+                or not isinstance(value["notice_files"], list)
+                or not isinstance(value["file_matches"], list)
+                or not isinstance(value["license_candidates"], list)
+                or value["dependency_kind"] not in ("direct", "deep")):
+            return False
+        for candidate in value["license_candidates"]:
+            if (not isinstance(candidate, dict)
+                    or not {"name", "source_group", "identification", "license_text",
+                            "copyrights", "file_matches", "file_matches_status", "review"} <= candidate.keys()
+                    or not isinstance(candidate["name"], str) or not candidate["name"].strip()
+                    or candidate["source_group"] not in ("licenses", "otherLicenses")
+                    or candidate["identification"] not in ("declared", "discovered", "unknown")
+                    or not isinstance(candidate["license_text"], str)
+                    or not isinstance(candidate["copyrights"], list)
+                    or any(not isinstance(item, str) for item in candidate["copyrights"])
+                    or not isinstance(candidate["file_matches"], list)
+                    or candidate["file_matches_status"] not in ("provided", "not_returned", "not_applicable")
+                    or not isinstance(candidate["review"], dict)):
+                return False
+            review = candidate["review"]
+            if (review.get("status") not in ("recorded", "single_fossa_candidate", "pending")
+                    or review.get("disposition") not in ("main", "supporting", "inapplicable", "unresolved")
+                    or review.get("remedy") not in ("fossa_correction", "fossa_conclusion", "ta_resolution",
+                                                     "policy_review", "unresolved_escalate",
+                                                     "single_candidate_no_additional_remedy")
+                    or not isinstance(review.get("reason"), str)
+                    or not isinstance(review.get("remedy_reason"), str)
+                    or not isinstance(review.get("references"), list)):
+                return False
+    return True
 
 
 def _identity_findings(value, index, seen):
@@ -105,11 +150,8 @@ def _identity_findings(value, index, seen):
     return result
 
 
-def validate_public_credits(credits, reviewed_empty_copyrights=()):
+def validate_public_credits(credits):
     """Return deterministic findings without changing the supplied report.
-
-    The optional component/notice index pairs may only be supplied by the
-    reviewed-resolution generation path. Standalone validation remains strict.
     """
     if (not isinstance(credits, dict) or set(credits) != ROOT_FIELDS
             or not isinstance(credits.get("components"), list)
@@ -118,7 +160,6 @@ def validate_public_credits(credits, reviewed_empty_copyrights=()):
         return [Finding("PUBLIC_SCHEMA", "invalid public credits root", "root")]
     identifiers = set(json.loads((DATA / "spdx-identifiers.json").read_text())["identifiers"])
     apache = _terms((DATA / "Apache-2.0.txt").read_text())
-    reviewed_empty_copyrights = set(reviewed_empty_copyrights)
     result, seen, versions = [], set(), {}
     for index, value in enumerate(credits["components"]):
         if not _shape(value):
@@ -126,18 +167,12 @@ def validate_public_credits(credits, reviewed_empty_copyrights=()):
             continue
         result.extend(_identity_findings(value, index, seen))
         versions.setdefault(value["name"], set()).add(value["version"])
-        result.extend(_legal_findings(
-            value, identifiers, apache, index,
-            allow_empty_copyright=(index, None) in reviewed_empty_copyrights,
-        ))
+        result.extend(_legal_findings(value, identifiers, apache, index))
         for j, notice in enumerate(value["notices"]):
             if not _shape(notice, notice=True):
                 result.append(Finding("PUBLIC_SCHEMA", "invalid public notice fields", "notice", component_index=index, notice_index=j))
                 continue
-            result.extend(_legal_findings(
-                notice, identifiers, apache, index, j,
-                allow_empty_copyright=(index, j) in reviewed_empty_copyrights,
-            ))
+            result.extend(_legal_findings(notice, identifiers, apache, index, j))
     for name, values in versions.items():
         if len(values) > 1:
             result.append(Finding("VERSION_DISCLOSURE", f"{name} has multiple versions: {', '.join(sorted(values))}; disclose their applicability", "version", "warning"))

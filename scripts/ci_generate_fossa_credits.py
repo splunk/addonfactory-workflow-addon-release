@@ -29,13 +29,13 @@ from typing import Optional
 try:
     from .fossa_json_common import attribution_url
     from .fossa_json_final import build_credits, load_config, verify_provenance, _read_json
-    from .fossa_review_queue import pending_reviews
+    from .fossa_review_queue import pending_reviews, render_candidate_review
     from .generate_credits import _write_credits
     from .generate_draft_credits import fetch_attribution, load_settings, write_draft_artifacts
 except ImportError:  # Direct script execution.
     from fossa_json_common import attribution_url
     from fossa_json_final import build_credits, load_config, verify_provenance, _read_json
-    from fossa_review_queue import pending_reviews
+    from fossa_review_queue import pending_reviews, render_candidate_review
     from generate_credits import _write_credits
     from generate_draft_credits import fetch_attribution, load_settings, write_draft_artifacts
 
@@ -147,10 +147,13 @@ def generate(args) -> int:
         credits, diagnostics, status = build_credits(canonical, config)
         _write_credits(args.output_dir / f"{settings['ta_name']}-{version}-credits.json", credits)
         queue = pending_reviews(credits, diagnostics)
-        _write(queue_path, "".join(
+        queue_text = render_candidate_review(credits)
+        queue_text += "\n## Generation blockers\n"
+        queue_text += "".join(
             f"{name} {version}: {', '.join(fields)}\n"
             for name, version, fields in queue
-        ))
+        ) or "None.\n"
+        _write(queue_path, queue_text)
         _write(diagnostics_path, "".join(item + "\n" for item in diagnostics))
         result = {
             "status": "complete" if status == 0 else "unresolved",

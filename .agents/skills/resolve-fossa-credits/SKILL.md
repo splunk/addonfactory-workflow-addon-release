@@ -28,7 +28,7 @@ The CI workflow generates and validates credits artifacts; this skill performs a
 ## Review process
 
 1. **Bind the review to one run.** Use the artifact's originating GitHub Actions run URL and run ID/attempt, not whichever run or branch appears newest later. Confirm the TA identity, locator, and scan revision in `credits-summary.json`; confirm the selected/response revision and raw-report SHA in request metadata/draft provenance; compare the revision to that same run's `fossa-scan` job. New workflow artifacts also include `ci_run` (run ID, attempt, URL) in `credits-summary.json`; for older artifacts, use the artifact name and its originating Actions run. Record the full run URL, run ID/attempt, locator, full scan revision, and raw-report SHA together in the review notes. Never substitute a revision or run reference copied from `.fossa-license-resolutions.json` or an earlier investigation. Static resolution rules are version-specific package research, not current scan provenance. If they contain FOSSA run/revision URLs, flag those as historical and verify the current scan before citing or updating them; do not silently present an old scan as current. Keep immutable upstream release URLs/checksums as package evidence; they are distinct from scan provenance. Never use another TA's artifact as scan evidence, even when package names and versions match. A different TA's artifact may be used only for a dry run clearly labeled as such.
-2. Read `credits-review-queue.txt` and `credits-diagnostics.txt`. For a failed run, use them to identify unresolved fields and validation problems. For a complete run, do not infer that review is complete from an empty queue: enumerate all current FOSSA components and candidates, then reconcile them against exact name/version resolutions. Require full evidence review for every queued/unresolved candidate, every multi-candidate component, every new or changed candidate, and every resolution with stale FOSSA/run or build evidence. For unchanged single-candidate components with an exact-version resolution and no stale evidence, record that the existing resolution was matched to the current candidate set; do not repeat the full source/build investigation unless evidence changed. If prior-run evidence is unavailable, say that change status could not be compared; do not label a candidate unchanged. Include candidates needing reviewer action in the PR section. Do not mechanically replace old run IDs: the newer run's packaged artifact may differ. Record missing, stale, extra, or unchanged decisions distinctly.
+2. Read `credits-review-queue.txt` and `credits-diagnostics.txt`. The queue indexes every candidate, its declared/discovered status when FOSSA supplies it (otherwise `unknown`), source group, candidate-scoped match status and paths, candidate copyrights, component dependency paths and package metadata, recorded disposition, remedy, and reviewer references. Read the adjacent draft for complete candidate attribution text, notice details, and raw FOSSA evidence. For a failed run, use these artifacts to identify unresolved fields and validation problems. For a complete run, do not infer that review is complete from an empty blocker section: enumerate all current FOSSA components and candidates, then reconcile them against exact name/version resolutions. Require full evidence review for every queued/unresolved candidate, every multi-candidate component, every new or changed candidate, and every resolution with stale FOSSA/run or build evidence. A single candidate may use the `single_candidate_no_additional_remedy` marker when the component-level resolution is the applicable remedy; do not use this marker to imply a multi-candidate review occurred. For unchanged single-candidate components with an exact-version resolution and no stale evidence, record that the existing resolution was matched to the current candidate set; do not repeat the full source/build investigation unless evidence changed. If prior-run evidence is unavailable, say that change status could not be compared; do not label a candidate unchanged. Include candidates needing reviewer action in the PR section. Do not mechanically replace old run IDs: the newer run's packaged artifact may differ. Record missing, stale, extra, or unchanged decisions distinctly.
 3. For each unresolved or audited exact name/version, inspect the matching upstream source or package artifact. Establish the applicable license text, copyright holder, and any separate notices from that exact version. Record immutable source URLs or repository paths and a concise rationale in the TA-owned resolution rule.
 4. If FOSSA reports multiple license candidates, follow [Multi-license candidate review](#multi-license-candidate-review) before proposing any license override.
 5. Draft the proposed candidate dispositions and legal-field values from the evidence. Do not edit `.fossa-license-resolutions.json` until the reviewer confirms them.
@@ -41,17 +41,18 @@ The CI workflow generates and validates credits artifacts; this skill performs a
 
 ## Multi-license candidate review and conclusion
 
-A FOSSA candidate is evidence to investigate, not by itself a conclusion that the entire Python distribution is licensed under that identifier. FOSSA distinguishes licenses declared in package metadata from licenses discovered by scanning files. A package may have several of either. See [FOSSA License Conclusions](https://docs.fossa.com/docs/licenses/license-conclusions) and [attribution report fields](https://docs.fossa.com/docs/api/examples/downloading-attribution-reports).
+A FOSSA candidate is evidence to investigate, not by itself a conclusion that the entire Python distribution is licensed under that identifier. FOSSA distinguishes licenses declared in package metadata from licenses discovered by scanning files. A package may have several of either. See [FOSSA License Conclusions](https://docs.fossa.com/docs/licenses/license-conclusions), the [attribution JSON API schema](https://docs.fossa.com/docs/api/reference/revisions/getRevisionAttributionJSONV2), and [attribution report fields](https://docs.fossa.com/docs/api/examples/downloading-attribution-reports). The API schema names `licenses` and `otherLicenses` groups but does not document those group names as the declared/discovered classification; use `unknown` until the exact report or FOSSA UI supplies it.
 
 For every candidate on the exact FOSSA `name` and `version`, build a review record with:
 
 - FOSSA candidate name and source group (`licenses` or `otherLicenses`).
-- Whether FOSSA marks it declared or discovered, if that detail is available. Do not assume `licenses` means declared or `otherLicenses` means discovered unless the report schema or FOSSA UI for that artifact explicitly establishes that mapping. Preserve the source-group field and mark declaration/discovery status as unknown when unavailable.
+- Whether FOSSA marks it declared or discovered, if that detail is available. The attribution JSON schema exposes `licenses` and `otherLicenses` groups but does not itself define them as declared and discovered. Preserve the source group and use `unknown` until the exact artifact or FOSSA UI confirms the identification.
 - The matched file path and line range, or the exact package metadata field that declared it. Keep the FOSSA project and scan revision with the evidence.
 - The exact upstream artifact inspected (wheel, source archive, or other distribution), its published checksum, and whether that artifact is part of the TA's supported package/build path.
 - The component's FOSSA dependency depth (direct, transitive, or both) and dependency path(s), recorded separately from license-file matches.
 - Evidence that the dependency and matched code are or are not present in the supported TA output/build, with the package artifact/build manifest used to reach that finding.
 - The finding and a source reference explaining why the candidate is applicable, supporting, inapplicable, or still unresolved.
+- A proposed remedy selected from the remedy choices below, with the reason it fits this evidence.
 
 Do not silently normalize a FOSSA package name to the TA resolution name. Preserve both names when they differ and record the mapping. Verify that the workflow actually matches the resolution to that FOSSA component, including the package ecosystem's name/version normalization rules where applicable. A case or punctuation difference alone does not prove a mismatch, and a generated output row alone is not a substitute for documenting the identity mapping.
 
@@ -117,7 +118,7 @@ If the downloaded CI artifact lacks declared/discovered status or file paths, li
 
 Do not infer a copyright holder from the package author, maintainer, repository owner, or license text when the exact release does not name one. A missing notice is not automatically evidence that the upstream project intends notices to be omitted; leave the field unresolved until the exact-version source and relevant upstream guidance have been reviewed.
 
-If an upstream maintainer has explicitly stated that the project intentionally omits copyright notices, the reviewer may record an empty `copyright_holder` for the exact component version when the inspected release artifacts are consistent with that policy. Cite both the exact-version artifact/source and the maintainer's primary statement, explain why the field is intentionally empty, and distinguish this reviewed absence from an unreviewed `TBD`. Do not generalize one project's policy to other packages or versions without evidence.
+If exact-version review finds no copyright holder, use the ADDON-90571 fallback value `Copyright holder not declared by upstream`. Never emit a blank or null copyright value. Record the evidence inspected and why it supports the fallback. If an upstream maintainer has explicitly stated that the project intentionally omits copyright notices, cite that primary statement alongside the exact-version release artifact and explain the policy; the public field still uses the fallback value. Do not infer a holder from the package author, maintainer, repository owner, or license text, and do not generalize one project's policy to other packages or versions without evidence. If evidence is insufficient to distinguish an actual omission from missing review, keep the decision unresolved and do not publish the component.
 
 Keep the license terms faithful to the exact package artifact. Do not remove license conditions or notice-retention obligations merely because the credits record has no named holder. If the artifact contains an obvious generated placeholder instead of an actual holder, remove or normalize it only when the chosen output representation permits this and the resolution rationale documents the evidence and reviewer decision.
 
@@ -136,9 +137,22 @@ Credits generation status and human review status:
 FOSSA policy-check result (separate from credits completeness):
 ```
 
-| Candidate | Declared/discovered | Match path and lines | Dependency depth/path | Exact package/build evidence | Human finding |
-| --- | --- | --- | --- | --- | --- |
-| `<license-id>` | `<declared, discovered, or unknown>` | `<path:lines or metadata field>` | `<direct/transitive/both; dependency path>` | `<wheel/sdist and checksum; TA artifact/build evidence>` | `<main, supporting, inapplicable, or unresolved; rationale>` |
+| Candidate | Declared/discovered | Match path and lines | Dependency depth/path | Exact package/build evidence | Human finding | Proposed remedy and reason |
+| --- | --- | --- | --- | --- | --- | --- |
+| `<license-id>` | `<declared, discovered, or unknown>` | `<path:lines or metadata field>` | `<direct/transitive/both; dependency path>` | `<wheel/sdist and checksum; TA artifact/build evidence>` | `<main, supporting, inapplicable, or unresolved; rationale>` | `<remedy choice and why it fits>` |
+
+### Remedy choices
+
+Choose one primary remedy for each candidate or metadata issue and explain it in the review output:
+
+- **FOSSA correction** (`fossa_correction`) — the reported package, license, notice, or metadata is factually wrong or missing in FOSSA. Identify the evidence and correction needed; do not make the correction automatically.
+- **FOSSA conclusion** (`fossa_conclusion`) — the candidates are valid, but a reviewed conclusion is needed for the dependency, project, or revision. State its intended scope and distinguish it from the TA credits decision.
+- **TA resolution** (`ta_resolution`) — FOSSA evidence is usable and the human-reviewed credits output needs a version-specific selection, disposition, notice, or copyright fallback. Record it through `.fossa-license-resolutions.json` and the normal PR review.
+- **Policy review** (`policy_review`) — licensing policy treatment requires review. Keep allow/flag/deny/ignore decisions separate from attribution and candidate applicability.
+- **Unresolved / escalate** (`unresolved_escalate`) — evidence is incomplete, conflicting, or cannot fit the current one-license-per-component output. State what evidence is missing and the intended upstream, FOSSA, or legal owner. Keep CI blocked when the output is unsupported.
+- **No additional candidate remedy** (`single_candidate_no_additional_remedy`) — only for a single FOSSA candidate when the component-level resolution already records the applicable license and attribution decision.
+
+Do not treat a policy flag as proof that a candidate applies or a FOSSA conclusion as automatic approval for the TA credits document. Never modify FOSSA records or publish a resolution without human review and the repository PR process.
 
 Use a separate row for each candidate so the reviewer can confirm or correct each disposition independently. When a candidate has no file match or the available report does not expose one, say so explicitly and identify the evidence source that must be checked; do not leave the cell blank.
 
@@ -155,9 +169,9 @@ Same-run package: [<package artifact>](<package artifact URL>) · SHA-256: `<dig
 CI credits result: `<complete/incomplete>` · Human review: `<pending/complete>`
 FOSSA policy checks: `<pass/fail/not run; summarize separately from credits completeness>`
 
-| Package/version | Candidate, FOSSA name, source group, declared/discovered status | FOSSA match | Exact upstream and TA package/build evidence | Proposed disposition | Reviewer decision |
-| --- | --- | --- | --- | --- | --- |
-| `<name version>` | `<one license candidate; FOSSA name if different; licenses/otherLicenses; declared/discovered/unknown>` | `<path:lines or declaration; or explicit evidence gap>` | `<upstream artifact URL and checksum; same-run package artifact link and checksum; brief finding>` | `<one disposition and rationale>` | `pending` |
+| Package/version | Candidate, FOSSA name, source group, declared/discovered status | FOSSA match | Exact upstream and TA package/build evidence | Proposed disposition | Remedy and remedy reason | Reviewer decision |
+| --- | --- | --- | --- | --- | --- | --- |
+| `<name version>` | `<one candidate; FOSSA name if different; source group; declared/discovered/unknown>` | `<path:lines or declaration; or explicit evidence gap>` | `<upstream artifact URL and checksum; same-run package artifact link and checksum; brief finding>` | `<one disposition and rationale>` | `<one remedy choice and why it fits>` | `pending` |
 
 Open questions: `<none or concise list>`
 Reviewer response: `<link to PR-thread reply, or pending>`
