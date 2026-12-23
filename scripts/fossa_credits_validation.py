@@ -89,52 +89,58 @@ def _shape(value, notice=False):
         return False
     strings = required - {"project_url", "notices", "authors", "dependency_paths", "notes", "copyrights_by_license",
                          "notice_files", "file_matches", "license_candidates"}
-    if any(not isinstance(value[k], str) for k in strings):
-        return False
-    if not value["name"].strip() or (not notice and not value["version"].strip()):
+    if any(not isinstance(value[k], str) for k in strings) or not value["name"].strip():
         return False
     if notice:
         return "notice_text" not in value or isinstance(value["notice_text"], str)
-    if not isinstance(value["notices"], list):
+    return bool(value["version"].strip() and _component_shape(value))
+
+
+def _component_shape(value):
+    if value["dependency_kind"] not in ("direct", "deep", "unknown"):
         return False
-    if not notice:
-        if (not isinstance(value["authors"], list)
-                or any(not isinstance(author, str) for author in value["authors"])
-                or not isinstance(value["dependency_paths"], list)
-                or any(not isinstance(path, str) for path in value["dependency_paths"])
-                or not isinstance(value["notes"], list)
-                or any(not isinstance(note, str) for note in value["notes"])
-                or not isinstance(value["copyrights_by_license"], dict)
-                or not isinstance(value["notice_files"], list)
-                or not isinstance(value["file_matches"], list)
-                or not isinstance(value["license_candidates"], list)
-                or value["dependency_kind"] not in ("direct", "deep", "unknown")):
+    if not isinstance(value["copyrights_by_license"], dict):
+        return False
+    list_fields = ("notices", "authors", "dependency_paths", "notes", "notice_files",
+                   "file_matches", "license_candidates")
+    if any(not isinstance(value[field], list) for field in list_fields):
+        return False
+    for field, item_type in (("authors", str), ("dependency_paths", str), ("notes", str)):
+        if any(not isinstance(item, item_type) for item in value[field]):
             return False
-        for candidate in value["license_candidates"]:
-            if (not isinstance(candidate, dict)
-                    or not {"name", "source_group", "identification", "license_text",
-                            "copyrights", "file_matches", "file_matches_status", "review"} <= candidate.keys()
-                    or not isinstance(candidate["name"], str) or not candidate["name"].strip()
-                    or candidate["source_group"] not in ("licenses", "otherLicenses")
-                    or candidate["identification"] not in ("declared", "discovered", "unknown")
-                    or not isinstance(candidate["license_text"], str)
-                    or not isinstance(candidate["copyrights"], list)
-                    or any(not isinstance(item, str) for item in candidate["copyrights"])
-                    or not isinstance(candidate["file_matches"], list)
-                    or candidate["file_matches_status"] not in ("provided", "not_returned", "not_applicable")
-                    or not isinstance(candidate["review"], dict)):
-                return False
-            review = candidate["review"]
-            if (review.get("status") not in ("recorded", "single_fossa_candidate", "pending")
-                    or review.get("disposition") not in ("main", "supporting", "inapplicable", "unresolved")
-                    or review.get("remedy") not in ("fossa_correction", "fossa_conclusion", "ta_resolution",
-                                                     "policy_review", "unresolved_escalate",
-                                                     "single_candidate_no_additional_remedy")
-                    or not isinstance(review.get("reason"), str)
-                    or not isinstance(review.get("remedy_reason"), str)
-                    or not isinstance(review.get("references"), list)):
-                return False
-    return True
+    return all(_candidate_shape(candidate) for candidate in value["license_candidates"])
+
+
+def _candidate_shape(candidate):
+    required = {"name", "source_group", "identification", "license_text", "copyrights",
+                "file_matches", "file_matches_status", "review"}
+    if not isinstance(candidate, dict) or not required <= candidate.keys():
+        return False
+    if not isinstance(candidate["name"], str) or not candidate["name"].strip():
+        return False
+    if candidate["source_group"] not in ("licenses", "otherLicenses"):
+        return False
+    if candidate["identification"] not in ("declared", "discovered", "unknown"):
+        return False
+    if not isinstance(candidate["license_text"], str):
+        return False
+    if (not isinstance(candidate["copyrights"], list)
+            or any(not isinstance(item, str) for item in candidate["copyrights"])):
+        return False
+    if not isinstance(candidate["file_matches"], list):
+        return False
+    if candidate["file_matches_status"] not in ("provided", "not_returned", "not_applicable"):
+        return False
+    review = candidate["review"]
+    return (isinstance(review, dict)
+            and review.get("status") in ("recorded", "single_fossa_candidate", "pending")
+            and review.get("disposition") in ("main", "supporting", "inapplicable", "unresolved")
+            and review.get("remedy") in ("fossa_correction", "fossa_conclusion", "ta_resolution",
+                                          "policy_review", "unresolved_escalate",
+                                          "single_candidate_no_additional_remedy")
+            and isinstance(review.get("reason"), str)
+            and isinstance(review.get("remedy_reason"), str)
+            and isinstance(review.get("references"), list))
 
 
 def _identity_findings(value, index, seen):

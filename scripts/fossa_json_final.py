@@ -128,34 +128,45 @@ def _evidence(value):
     _fields(value, {"candidates", "copyright_sources", "distribution_findings"})
     identities = set()
     for candidate in _array(value["candidates"]):
-        _fields(candidate, {"source_group", "name", "disposition", "reason", "references"},
-                {"identification", "file_matches", "file_matches_status", "remedy", "remedy_reason"})
-        identity = (_text(candidate["source_group"]), _text(candidate["name"]).casefold())
-        if candidate["source_group"] not in GROUPS or identity in identities:
+        identity = _evidence_candidate(candidate)
+        if identity in identities:
             raise ValueError("Invalid or duplicate native candidate")
         identities.add(identity)
-        if candidate["disposition"] not in ("main", "supporting", "inapplicable", "unresolved"):
-            raise ValueError("Invalid candidate disposition")
-        _text(candidate["reason"])
-        if ("remedy" in candidate) != ("remedy_reason" in candidate):
-            raise ValueError("Candidate remedy and remedy_reason must be supplied together")
-        if "remedy" in candidate:
-            if candidate["remedy"] not in REMEDIES:
-                raise ValueError("Invalid candidate remedy")
-            _text(candidate["remedy_reason"])
-        _references(candidate["references"])
-        if "identification" in candidate and candidate["identification"] not in ("declared", "discovered", "unknown"):
-            raise ValueError("Invalid candidate identification")
-        if "file_matches" in candidate and not isinstance(candidate["file_matches"], list):
-            raise ValueError("Invalid candidate file matches")
-        if ("file_matches_status" in candidate
-                and candidate["file_matches_status"] not in ("provided", "not_returned", "not_applicable")):
-            raise ValueError("Invalid candidate file match status")
     _strings(value["copyright_sources"])
     for finding in _array(value["distribution_findings"]):
         _fields(finding, {"finding", "references"})
         _text(finding["finding"])
         _references(finding["references"])
+
+
+def _evidence_candidate(candidate):
+    _fields(candidate, {"source_group", "name", "disposition", "reason", "references"},
+            {"identification", "file_matches", "file_matches_status", "remedy", "remedy_reason"})
+    identity = (_text(candidate["source_group"]), _text(candidate["name"]).casefold())
+    if candidate["source_group"] not in GROUPS:
+        raise ValueError("Invalid native candidate source group")
+    if candidate["disposition"] not in ("main", "supporting", "inapplicable", "unresolved"):
+        raise ValueError("Invalid candidate disposition")
+    _text(candidate["reason"])
+    _validate_candidate_remedy(candidate)
+    _references(candidate["references"])
+    if "identification" in candidate and candidate["identification"] not in ("declared", "discovered", "unknown"):
+        raise ValueError("Invalid candidate identification")
+    if "file_matches" in candidate and not isinstance(candidate["file_matches"], list):
+        raise ValueError("Invalid candidate file matches")
+    if ("file_matches_status" in candidate
+            and candidate["file_matches_status"] not in ("provided", "not_returned", "not_applicable")):
+        raise ValueError("Invalid candidate file match status")
+    return identity
+
+
+def _validate_candidate_remedy(candidate):
+    if ("remedy" in candidate) != ("remedy_reason" in candidate):
+        raise ValueError("Candidate remedy and remedy_reason must be supplied together")
+    if "remedy" in candidate:
+        if candidate["remedy"] not in REMEDIES:
+            raise ValueError("Invalid candidate remedy")
+        _text(candidate["remedy_reason"])
 
 
 def _references(value):
@@ -280,6 +291,23 @@ def _draft_component(component):
     _fields(component, DRAFT_FIELDS | {"fossa_evidence"})
     for field in {"name", "version"} | REVIEW_FIELDS:
         _text(component[field])
+    _draft_metadata(component)
+    _draft_candidates(component["license_candidates"])
+    if component["project_url"] is not None and not isinstance(component["project_url"], str):
+        raise ValueError("Invalid project URL")
+    _candidates(component["licenses_to_verify"])
+    _candidates(component["licenses_text_to_verify"], text=True)
+    _notices(component["notices"])
+    evidence = component["fossa_evidence"]
+    _fields(evidence, {"dependency_kind", "package", "source", "downloadUrl", "dependencyPaths",
+                       "licenses", "otherLicenses", "description", "authors", "hash", "notes",
+                       "copyrightsByLicense", "fileMatches", "noticeFiles"})
+    dependency = dict(evidence, title=component["name"], version=component["version"],
+                      projectUrl=component["project_url"])
+    build_component(dependency, evidence["dependency_kind"])
+
+
+def _draft_metadata(component):
     for field in ("description", "package_hash", "source", "download_url"):
         if not isinstance(component[field], str):
             raise ValueError("Invalid component metadata")
@@ -292,7 +320,10 @@ def _draft_component(component):
         raise ValueError("Invalid component notes")
     if not isinstance(component["copyrights_by_license"], dict):
         raise ValueError("Invalid copyrights by license")
-    for candidate in component["license_candidates"]:
+
+
+def _draft_candidates(candidates):
+    for candidate in candidates:
         _fields(candidate, {"name", "source_group", "identification", "license_text",
                             "copyrights", "file_matches", "file_matches_status"})
         _text(candidate["name"])
@@ -308,19 +339,6 @@ def _draft_component(component):
             raise ValueError("Invalid candidate file matches")
         if candidate["file_matches_status"] not in ("provided", "not_returned", "not_applicable"):
             raise ValueError("Invalid candidate file match status")
-    if component["project_url"] is not None and not isinstance(component["project_url"], str):
-        raise ValueError("Invalid project URL")
-    _candidates(component["licenses_to_verify"])
-    _candidates(component["licenses_text_to_verify"], text=True)
-    _notices(component["notices"])
-    evidence = component["fossa_evidence"]
-    _fields(evidence, {"dependency_kind", "package", "source", "downloadUrl", "dependencyPaths",
-                       "licenses", "otherLicenses", "description", "authors", "hash", "notes",
-                       "copyrightsByLicense", "fileMatches", "noticeFiles"})
-    # Reuse the native dependency validator without importing the CSV processor.
-    dependency = dict(evidence, title=component["name"], version=component["version"],
-                      projectUrl=component["project_url"])
-    build_component(dependency, evidence["dependency_kind"])
 
 
 def _basename(value):
