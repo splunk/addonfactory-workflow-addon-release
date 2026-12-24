@@ -16,6 +16,7 @@ GITHUB_API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 TICKET_RE = re.compile(r"\bADDON-[0-9]{5,6}\b")
 LOGIN_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\Z")
 VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?\Z")
+FIELD_CHANGES_REPORT = "cim-field-changes-review.md"
 
 
 class PublishError(RuntimeError):
@@ -92,9 +93,9 @@ def read_inputs():
     version = str(result.get("candidate", {}).get("version", ""))
     if status == "success" and not VERSION_RE.fullmatch(version):
         raise PublishError("RFCT result does not contain a valid candidate version")
-    reports = list(docs_directory.rglob("index.md")) if docs_directory.exists() else []
+    reports = list(docs_directory.rglob(FIELD_CHANGES_REPORT)) if docs_directory.exists() else []
     if status == "success" and len(reports) != 1:
-        raise PublishError(f"Expected one generated CIM index.md, found {len(reports)}")
+        raise PublishError(f"Expected one generated {FIELD_CHANGES_REPORT}, found {len(reports)}")
     return result, status, version, reports[0] if reports else None
 
 
@@ -208,7 +209,7 @@ def pr_body(result, run_url, artifact_url):
 
 def create_or_update_pr(repository, version, report, result, ticket, reviewers, token):
     branch = f"rfct/cim-docs/v{version}"
-    destination = f"docs/CIMChanges/{version}/index.md"
+    destination = f"docs/CIMChanges/{version}/{FIELD_CHANGES_REPORT}"
     artifact_url = f"https://github.com/{repository}/actions/runs/{os.environ['RFCT_RUN_ID']}#artifacts"
     pull = release_pr(repository, branch, token)
     if not pull and report_matches_ref(repository, "main", report, destination, token):
@@ -306,14 +307,14 @@ def main():
                 raise PublishError("Cannot publish CIM documentation without an ADDON ticket in the triggering event")
             reviewers = reviewers_from_config(os.environ["RFCT_REVIEWERS"])
             pr_url, report_url = create_or_update_pr(repository, version, report, result, tickets[0], reviewers, token)
-            report_location = f"docs/CIMChanges/{version}/index.md"
+            report_location = f"docs/CIMChanges/{version}/{FIELD_CHANGES_REPORT}"
             if pr_url:
                 print(f"Updated CIM documentation PR: {pr_url}")
             else:
                 print(f"Generated CIM report is already published: {report_url}")
         elif publish_status == "success":
             report_url = artifact_url
-            report_location = f"cluster/docs/CIMChanges/{version}/index.md in the RFCT evidence artifact"
+            report_location = f"cluster/docs/CIMChanges/{version}/{FIELD_CHANGES_REPORT} in the RFCT evidence artifact"
             print("RFCT succeeded; this event updates Jira without publishing a release documentation PR")
         else:
             error_message = str(result.get("reason") or "RFCT did not complete successfully")

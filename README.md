@@ -1234,6 +1234,22 @@ argo-logs
 The job remains advisory and excluded from `pre-publish`. Success requires a successful Argo workflow
 and validated complete comparison evidence; empty or missing reports cannot pass.
 
+**GitHub Actions summary:**
+
+- The `run-rfct` job summary shows the TA/add-on name, calling repository, run ID and attempt, baseline
+  and candidate add-on versions, and the RFCT outcome (`changes`, `no-changes`, `failed`, or
+  `incomplete`).
+- For successful comparisons, it renders field changes from the structured
+  `cluster/comparison/report.json` data, including sourcetype/event identity, field, change type,
+  baseline/candidate values, and CIM tag or data model information when present. The summary is
+  bounded; download the artifact for the complete report and evidence. Credential-shaped values are
+  redacted.
+- The summary links to the workflow run's **Artifacts** section and displays the exact artifact name:
+  `rfct-cim-changes-${run_id}-${run_attempt}`.
+- If a result that claims success has missing, malformed, or inconsistent comparison data, the summary
+  marks it incomplete and the summary step fails; it never labels that comparison as successful. A
+  failed RFCT run remains failed and its available diagnostics are still linked from the summary.
+
 **Artifacts:**
 
 `rfct-cim-changes-<run-id>-<attempt>` contains:
@@ -1246,15 +1262,23 @@ cluster/controller.json          # Submission, polling and collection outcome
 cluster/controller-events.jsonl  # Retained controller lifecycle diagnostics
 cluster/comparison/report.json
 cluster/docs/CIMChanges/<candidate-version>/index.md
+cluster/docs/CIMChanges/<candidate-version>/cim-field-changes-review.md
 cluster/docs/...                 # Full formatter tree
 cluster/logs/...                 # Sanitized diagnostics
 ```
+
+Download this artifact from the **Artifacts** section at the bottom of the GitHub Actions run page.
+The complete structured field comparison is `cluster/comparison/report.json`; the generated CIM
+The formatter landing page is `cluster/docs/CIMChanges/<candidate-version>/index.md`; the generated
+field-change review is `cluster/docs/CIMChanges/<candidate-version>/cim-field-changes-review.md`. The evidence upload
+uses `if: ${{ always() }}`, so available reports, manifests, and logs are uploaded after failed runs
+as well as successful ones.
 
 S3 output keys include the Argo workflow UID in addition to the GitHub run/attempt. The controller
 rejects stale/mismatched results and unsafe archives. Reports stay within the calling TA's artifact
 access boundary. On successful RFCT runs pushed to `main`, the workflow downloads the report and creates
 or updates one open PR per TA repository and candidate release at
-`docs/CIMChanges/<version>/index.md`. Reruns update that PR's branch and description. The PR body and
+`docs/CIMChanges/<version>/cim-field-changes-review.md`. Reruns update that PR's branch and description. The PR body and
 Jira comment link the baseline/candidate metadata, workflow run, and evidence artifact. A failed RFCT
 run on `main` posts a failure update to Jira when an ADDON key is present in the push commit messages.
 PR validation runs update Jira but do not publish documentation PRs. The `publish-rfct-cim-docs` job
@@ -1286,7 +1310,7 @@ the original failure/cancellation reason.
   to `main`. It posts a Jira comment with workflow and evidence links for ticket keys found in the PR
   title or pushed commit messages.
 - On a successful push to `main`, it updates
-  `docs/CIMChanges/<candidate-version>/index.md` on branch `rfct/cim-docs/v<candidate-version>`, then
+  `docs/CIMChanges/<candidate-version>/cim-field-changes-review.md` on branch `rfct/cim-docs/v<candidate-version>`, then
   creates the documentation PR if none is open for that branch or refreshes the existing PR.
 - The PR description includes TA identity, baseline and candidate metadata, result, run URL, and evidence
   link. When a report changes on an existing PR, the job refreshes notifications for reviewers whose

@@ -26,7 +26,7 @@ SPEC.loader.exec_module(publisher)
 REPOSITORY = "splunk/test-addonfactory-repo"
 VERSION = "1.2.3"
 BRANCH = f"rfct/cim-docs/v{VERSION}"
-DESTINATION = f"docs/CIMChanges/{VERSION}/index.md"
+DESTINATION = f"docs/CIMChanges/{VERSION}/cim-field-changes-review.md"
 REVIEWERS = ["alexeisuv", "justin-splunk"]
 
 
@@ -37,7 +37,7 @@ def configure_publisher(monkeypatch):
 
 
 def test_write_report_returns_false_when_report_is_unchanged(tmp_path, monkeypatch):
-    report = tmp_path / "index.md"
+    report = tmp_path / "cim-field-changes-review.md"
     report.write_text("same report")
     encoded = base64.b64encode(b"same report").decode("ascii")
     calls = []
@@ -53,7 +53,7 @@ def test_write_report_returns_false_when_report_is_unchanged(tmp_path, monkeypat
 
 
 def test_write_report_returns_true_when_it_writes_new_content(tmp_path, monkeypatch):
-    report = tmp_path / "index.md"
+    report = tmp_path / "cim-field-changes-review.md"
     report.write_text("new report")
     calls = []
 
@@ -67,6 +67,23 @@ def test_write_report_returns_true_when_it_writes_new_content(tmp_path, monkeypa
 
     assert publisher.write_report(REPOSITORY, BRANCH, report, DESTINATION, "token") is True
     assert [call[0] for call in calls] == ["GET", "PUT"]
+
+
+def test_read_inputs_selects_field_changes_review(tmp_path, monkeypatch):
+    result_path = tmp_path / "result.json"
+    result_path.write_text('{"status": "no-changes", "candidate": {"version": "1.2.3"}}')
+    docs = tmp_path / "docs" / "CIMChanges" / VERSION
+    docs.mkdir(parents=True)
+    (docs / "index.md").write_text("formatter landing page")
+    report = docs / "cim-field-changes-review.md"
+    report.write_text("field changes")
+    monkeypatch.setenv("RFCT_RESULT", str(result_path))
+    monkeypatch.setenv("RFCT_DOCS_DIRECTORY", str(tmp_path / "docs"))
+    monkeypatch.setenv("RFCT_STATUS", "success")
+
+    _, status, version, selected = publisher.read_inputs()
+
+    assert (status, version, selected) == ("success", VERSION, report)
 
 
 def test_new_docs_pr_requests_configured_reviewers(monkeypatch, configure_publisher):
