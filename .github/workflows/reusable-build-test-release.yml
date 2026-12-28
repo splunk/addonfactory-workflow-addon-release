@@ -424,7 +424,7 @@ jobs:
   run-unit-tests-3_9:
     name: test-unit-python3-${{ matrix.python-version }}
     if: ${{ needs.test-inventory.outputs.unit == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     needs:
       - test-inventory
     strategy:
@@ -679,7 +679,7 @@ jobs:
         if: ${{ !cancelled() }}
 
   build-3_9:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     needs:
       - validate-custom-version
       - setup-workflow
