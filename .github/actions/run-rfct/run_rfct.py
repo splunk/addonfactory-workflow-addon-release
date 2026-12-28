@@ -410,7 +410,10 @@ def collect(config, workflow):
     require((output / "execution.json").is_file(), "Cluster evidence is missing execution.json")
     if result["status"] != "failed":
         require((output / "comparison" / "report.json").is_file(), "Cluster evidence is missing comparison/report.json")
-        require((output / "docs" / "CIMChanges" / result["candidate_version"] / "index.md").is_file(), "Cluster evidence is missing versioned documentation")
+        documentation = output / "docs" / "CIMChanges" / result["candidate_version"]
+        require((documentation / "index.md").is_file(), "Cluster evidence is missing versioned documentation")
+        require((documentation / "cim-field-changes-review.md").is_file(),
+                "Cluster evidence is missing cim-field-changes-review.md")
     progress(config, "artifact-collection-complete", status=result["status"],
              archive_bytes=archive_bytes, files=sum(path.is_file() for path in output.rglob("*")),
              output_directory=str(output))
