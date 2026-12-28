@@ -83,6 +83,12 @@ def test_python_inputs_default_independently_and_drive_their_own_jobs():
         assert "env.PYTHON_VERSION" not in str(steps)
 
 
+def test_other_ta_required_configs_is_optional_with_base_version_fallback():
+    secret = WORKFLOW["on"]["workflow_call"]["secrets"]["OTHER_TA_REQUIRED_CONFIGS"]
+    assert secret["required"] == "false"
+    assert "${{ secrets.OTHER_TA_REQUIRED_CONFIGS }}" in str(WORKFLOW)
+
+
 def ancestors(job_name):
     needs = JOBS[job_name].get("needs", [])
     if isinstance(needs, str):

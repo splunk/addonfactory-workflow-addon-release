@@ -236,8 +236,9 @@ Artifact consumers must select the configured version or match
 
 ## Workflow Secrets
 
-All secrets below are declared `required: true` under `on.workflow_call.secrets` and must be passed by
-the calling repository's workflow (see [addonfactory-repository-template](https://github.com/splunk/addonfactory-repository-template)).
+All secrets below, except `OTHER_TA_REQUIRED_CONFIGS`, are declared `required: true` under
+`on.workflow_call.secrets` and must be passed by the calling repository's workflow (see
+[addonfactory-repository-template](https://github.com/splunk/addonfactory-repository-template)).
 
 * `GH_APP_CLIENT_ID`, `GH_APP_PRIVATE_KEY` - GitHub App credentials used to mint short-lived installation
   tokens (`actions/create-github-app-token`) for the `run-gs-scorecard` and `publish` jobs, replacing a
@@ -247,9 +248,9 @@ the calling repository's workflow (see [addonfactory-repository-template](https:
   `build`, `run-btool-check`, `run-knowledge-tests`, `run-ui-tests`, `run-modinput-tests`,
   `run-ucc-modinput-tests`, `run-upgrade-tests`, and `run-scripted-input-tests-full-matrix` jobs to upload
   build/test artifacts to S3 and to configure AWS for k8s-based test execution.
-* `OTHER_TA_REQUIRED_CONFIGS` - suffix appended to the Splunk version string (e.g. in artifact/job-summary
-  names) across the same k8s-based test jobs listed above, to disambiguate a TA-specific Splunk
-  configuration variant.
+* `OTHER_TA_REQUIRED_CONFIGS` - optional suffix appended to the Splunk version string (e.g. in
+  artifact/job-summary names) across the same k8s-based test jobs listed above, to disambiguate a
+  TA-specific Splunk configuration variant. When omitted, the workflow uses the base matrix Splunk version.
 * `FOSSA_API_KEY` - API token for the FOSSA app, used by the `fossa-scan` job for license/vulnerability
   scanning.
 * `SA_GH_USER_NAME`, `SA_GH_USER_EMAIL`, `SA_GPG_PRIVATE_KEY`, `SA_GPG_PASSPHRASE` - service-account git

@@ -108,8 +108,8 @@ on:
         description: AWS secret access key
         required: true
       OTHER_TA_REQUIRED_CONFIGS:
-        description: other required configs
-        required: true
+        description: Optional suffix for a TA-specific Splunk configuration variant
+        required: false
       FOSSA_API_KEY:
         description: API token for FOSSA app
         required: true
