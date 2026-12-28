@@ -308,6 +308,10 @@ class StageTests(unittest.TestCase):
         self.assertIs(controller.validate_request(request), request)
         self.assertEqual(request["candidate"]["source_sha"], self.provenance["candidate"]["commit"])
 
+    def test_accepts_four_part_splunk_build_version(self):
+        request = self.call(settings={**self.settings, "splunk_version": "10.6.2.5"})
+        self.assertEqual(request["splunk_version"], "10.6.2.5")
+
     def test_source_cannot_archive_itself_or_contain_staging(self):
         with self.assertRaisesRegex(ValueError, "outside"):
             stage.archive_source(self.source, self.source / "source.tgz")
@@ -315,7 +319,8 @@ class StageTests(unittest.TestCase):
             self.call(directory=self.source / "staging")
 
     def test_invalid_controller_metadata_fails_before_staging(self):
-        for changes in ({"splunk_version": "latest"}, {"sc4s_version": "latest"},
+        for changes in ({"splunk_version": "latest"}, {"splunk_version": "10.6.2.5.1"},
+                        {"sc4s_version": "latest"},
                         {"sc4s_registry": "image;exec"}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 self.call(settings={**self.settings, **changes})

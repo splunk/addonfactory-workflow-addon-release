@@ -23,6 +23,7 @@ CHECKSUM_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 NAME_RE = re.compile(r"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 APP_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 VERSION_RE = re.compile(r"\A[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?\Z")
+SPLUNK_VERSION_RE = re.compile(r"\A[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][A-Za-z0-9.-]+)?\Z")
 SECRET_KEYS = {"password", "token", "secret", "authorization", "credentials", "aws_access_key_id", "aws_secret_access_key"}
 SECRET_RE = re.compile(r"(?i)\b(password|token|secret|authorization)(\s*[:=]\s*)(\S+)")
 TERMINAL_PHASES = {"Succeeded", "Failed", "Error"}
@@ -119,7 +120,7 @@ def validate_request(request):
     require(bool(NAME_RE.fullmatch(job_name)) and len(job_name) <= 40, "Invalid frozen RFCT job name")
     require(bool(APP_RE.fullmatch(str(request.get("app_code_name", "")))), "Invalid app code name")
     require(bool(IMAGE_RE.fullmatch(str(request.get("rfct_image", "")))), "RFCT image must use the approved ECR repository and digest")
-    require(bool(VERSION_RE.fullmatch(str(request.get("splunk_version", "")))), "Invalid Splunk version")
+    require(bool(SPLUNK_VERSION_RE.fullmatch(str(request.get("splunk_version", "")))), "Invalid Splunk version")
     validate_package(request.get("baseline"))
     validate_package(request.get("candidate"))
     validate_source(request["candidate"])
@@ -409,7 +410,10 @@ def collect(config, workflow):
     require((output / "execution.json").is_file(), "Cluster evidence is missing execution.json")
     if result["status"] != "failed":
         require((output / "comparison" / "report.json").is_file(), "Cluster evidence is missing comparison/report.json")
-        require((output / "docs" / "CIMChanges" / result["candidate_version"] / "index.md").is_file(), "Cluster evidence is missing versioned documentation")
+        documentation = output / "docs" / "CIMChanges" / result["candidate_version"]
+        require((documentation / "index.md").is_file(), "Cluster evidence is missing versioned documentation")
+        require((documentation / "cim-field-changes-review.md").is_file(),
+                "Cluster evidence is missing cim-field-changes-review.md")
     progress(config, "artifact-collection-complete", status=result["status"],
              archive_bytes=archive_bytes, files=sum(path.is_file() for path in output.rglob("*")),
              output_directory=str(output))

@@ -1,0 +1,36 @@
+name: Summarize RFCT comparison
+description: Render structured RFCT results and link the complete evidence artifact
+inputs:
+  result:
+    description: Path to the assembled RFCT result.json
+    required: true
+  report:
+    description: Path to cluster/comparison/report.json
+    required: true
+  artifact-name:
+    description: Exact uploaded RFCT evidence artifact name
+    required: true
+  baseline-tag:
+    description: Selected baseline release tag fallback
+    required: false
+    default: ''
+  candidate-version:
+    description: Candidate package version fallback
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Render RFCT job summary
+      shell: bash
+      env:
+        RFCT_RESULT: ${{ inputs.result }}
+        RFCT_REPORT: ${{ inputs.report }}
+        RFCT_ARTIFACT_NAME: ${{ inputs.artifact-name }}
+        BASELINE_TAG: ${{ inputs.baseline-tag }}
+        CANDIDATE_VERSION: ${{ inputs.candidate-version }}
+      run: |-
+        set -euo pipefail
+        python3 "$GITHUB_ACTION_PATH/summarize_rfct.py" \
+          --result "$RFCT_RESULT" \
+          --report "$RFCT_REPORT"

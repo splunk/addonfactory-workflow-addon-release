@@ -85,6 +85,12 @@ def test_valid_inputs_and_optional_corpus(config):
     assert controller.validate_request(request) is request
 
 
+def test_accepts_four_part_splunk_build_version(config):
+    request = config["request"]
+    request["splunk_version"] = "10.6.2.5"
+    assert controller.validate_request(request) is request
+
+
 @pytest.mark.parametrize("url", ["https://example.com/file", "s3://bucket", "s3://bucket/path?token=secret", "s3://bucket/../file", "s3://bucket/path\n", None])
 def test_reject_invalid_s3_references(url):
     with pytest.raises(controller.ControllerError):
@@ -92,7 +98,8 @@ def test_reject_invalid_s3_references(url):
 
 
 @pytest.mark.parametrize("key,value", [("schema_version", 2), ("app_code_name", "../../app"), ("rfct_image", IMAGE.replace("@sha256:", ":")),
-                                       ("splunk_version", "latest"), ("baseline", {}), ("run", {}), ("output_prefix", "s3://bucket")])
+                                       ("splunk_version", "latest"), ("splunk_version", "10.6.2.5.1"),
+                                       ("baseline", {}), ("run", {}), ("output_prefix", "s3://bucket")])
 def test_request_contract_rejects_invalid_fields(key, value):
     request = request_data()
     request[key] = value
@@ -372,7 +379,9 @@ def test_collect_validates_archive_and_result(config, monkeypatch):
         if argv[3].endswith("/result.json"):
             target.write_text(json.dumps(result_data()))
         else:
-            make_archive(target, {"execution.json": "{}", "comparison/report.json": "{}", "docs/CIMChanges/1.1.0/index.md": "page"})
+            make_archive(target, {"execution.json": "{}", "comparison/report.json": "{}",
+                                  "docs/CIMChanges/1.1.0/index.md": "page",
+                                  "docs/CIMChanges/1.1.0/cim-field-changes-review.md": "review"})
         return ""
     monkeypatch.setattr(controller, "command", download)
     assert controller.collect(config, WORKFLOW)["status"] == "changes"
@@ -389,6 +398,20 @@ def test_success_requires_docs_and_report(config, monkeypatch):
         return ""
     monkeypatch.setattr(controller, "command", download)
     with pytest.raises(controller.ControllerError, match="comparison/report"):
+        controller.collect(config, WORKFLOW)
+
+
+def test_success_requires_field_changes_review(config, monkeypatch):
+    def download(argv, timeout=120):
+        target = Path(argv[4])
+        if argv[3].endswith("/result.json"):
+            target.write_text(json.dumps(result_data("no-changes")))
+        else:
+            make_archive(target, {"execution.json": "{}", "comparison/report.json": "{}",
+                                  "docs/CIMChanges/1.1.0/index.md": "page"})
+        return ""
+    monkeypatch.setattr(controller, "command", download)
+    with pytest.raises(controller.ControllerError, match="cim-field-changes-review.md"):
         controller.collect(config, WORKFLOW)
 
 

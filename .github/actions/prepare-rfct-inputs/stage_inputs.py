@@ -33,6 +33,7 @@ IMAGE_RE = re.compile(
 )
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?")
+SPLUNK_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][A-Za-z0-9.-]+)?")
 COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 MANIFESTS_REPOSITORY_API = "https://api.github.com/repos/splunk/ta-automation-k8s-manifests/"
 MANIFESTS_API = MANIFESTS_REPOSITORY_API + "commits/"
@@ -264,7 +265,7 @@ def validate_metadata(provenance, settings):
     for side in ("baseline", "candidate"):
         if not re.fullmatch(r"[0-9a-f]{40}", str(provenance[side].get("commit", ""))):
             raise ValueError(f"{side} source must be frozen to a commit SHA")
-    if not VERSION_RE.fullmatch(settings["splunk_version"]):
+    if not SPLUNK_VERSION_RE.fullmatch(settings["splunk_version"]):
         raise ValueError("Invalid Splunk version")
     sc4s = settings.get("sc4s_version", "")
     if sc4s and sc4s != "No" and not VERSION_RE.fullmatch(sc4s):
