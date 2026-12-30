@@ -71,6 +71,8 @@ def _legal_findings(value, identifiers, apache, index, notice=None):
         add("SPDX_IDENTIFIER", "expected one recognized SPDX license identifier; preserve obligations for review", "license")
     if not value["copyright_holder"].strip():
         add("COPYRIGHT_EMPTY", f"public copyright holder is empty; use verified attribution or {COPYRIGHT_FALLBACK!r}", "copyright_holder")
+    elif value["copyright_holder"] == "No copyright holder stated in the distributed package.":
+        add("COPYRIGHT_FALLBACK", f"use the ADDON-90571 fallback {COPYRIGHT_FALLBACK!r}", "copyright_holder")
     text = value["license_text"].strip()
     if re.fullmatch(r"https?://\S+", text):
         add("LICENSE_URL_ONLY", "license text is only a URL", "license_text")

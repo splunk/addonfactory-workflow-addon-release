@@ -634,7 +634,9 @@ def _metadata_addition(observation, rules, digest):
         notes=[f"Found in packaged Python metadata at {', '.join(metadata_paths)}; artifact SHA256 {digest}. "
                "Dependency path and FOSSA license evidence were unavailable."],
         copyrights_by_license={}, notice_files=[], file_matches=[], license_candidates=[],
-        license="TBD", copyright_holder="Copyright holder not declared by upstream",
+        # A packaged dist-info record establishes presence, not that upstream
+        # omitted a copyright declaration. Keep this unresolved until reviewed.
+        license="TBD", copyright_holder="TBD",
         license_text="TBD", project_url=None, notices=[],
     )
     addition.update({field: rule[field] for field in FINAL_FIELDS - {"name", "version", "source"}

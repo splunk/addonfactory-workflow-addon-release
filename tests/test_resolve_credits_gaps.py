@@ -30,7 +30,7 @@ REVISION = "a" * 40
 
 def rule(name="stable", version="1.0", **overrides):
     value = {"name": name, "version": version, "license": "MIT",
-             "copyright_holder": "No copyright holder stated in the distributed package.", "license_text": "Complete reviewed MIT terms",
+             "copyright_holder": "Copyright holder not declared by upstream", "license_text": "Complete reviewed MIT terms",
              "notices": [], "reason": "Exact upstream artifact reviewed",
              "source": f"https://example.org/{name}/{version}/LICENSE"}
     value.update(overrides)
@@ -76,7 +76,7 @@ def test_previous_release_rules_prefill_exact_versions_then_agent_updates_final(
     assert "stable 1.0:" not in output.out
     working = json.loads(draft.read_bytes())
     assert working["components"][0]["license"] == "MIT"
-    assert working["components"][0]["copyright_holder"] == "No copyright holder stated in the distributed package."
+    assert working["components"][0]["copyright_holder"] == "Copyright holder not declared by upstream"
     assert working["components"][1]["license"] == "TBD"
     assert working["components"][0]["fossa_evidence"] == original["components"][0]["fossa_evidence"]
     assert verify_provenance(working, draft) == original

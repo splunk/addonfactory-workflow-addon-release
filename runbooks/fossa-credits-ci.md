@@ -31,7 +31,7 @@ Reviewed exact-version decisions belong in one TA-owned root file, `.fossa-licen
 
 An empty file is a valid starting point, but does not approve any component. CI produces a review queue and fails when the generated credits remain incomplete. Do not add legal decisions without upstream evidence and human review.
 
-The CI contract currently accepts exact-version `resolutions` only. Nonempty `exclusions` or `additions` fail validation because applying them would require package-presence/inventory decisions, which this Jira excludes. A reviewed upstream omission must use the ADDON-90571 copyright fallback `Copyright holder not declared by upstream`; blank or null copyright values are invalid.
+The CI contract currently accepts exact-version `resolutions` only. Nonempty `exclusions` or `additions` fail validation because applying them would require package-presence/inventory decisions, which this Jira excludes. Use the ADDON-90571 copyright fallback `Copyright holder not declared by upstream` only after exact-version review confirms that upstream declares no holder. A newly observed component with unreviewed copyright evidence remains `TBD` and blocks completion; blank or null copyright values are invalid.
 
 ## CI behavior
 

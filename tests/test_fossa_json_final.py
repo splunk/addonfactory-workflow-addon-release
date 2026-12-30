@@ -126,7 +126,7 @@ def config_file(tmp_path, config):
 def legacy_rule():
     return {"name": "example", "version": "1.0", "reason": "Exact artifact checked",
             "source": "https://example.org/1.0/LICENSE", "license": "MIT",
-            "copyright_holder": "No copyright holder stated in the distributed package.",
+            "copyright_holder": "Copyright holder not declared by upstream",
             "license_text": "Full MIT text", "notices": [{"name": "helper",
                 "license": "BSD-3-Clause", "copyright_holder": "TBD", "license_text": "TBD",
                 "notice_text": "TBD", "source": "exact path", "reason": "Ships"}]}
@@ -171,7 +171,7 @@ def test_python_metadata_addition_has_complete_public_schema_and_evidence():
     assert set(component) & FINAL_FIELDS == FINAL_FIELDS
     assert component["source"] == "pip"
     assert component["dependency_kind"] == "unknown"
-    assert component["copyright_holder"] == "Copyright holder not declared by upstream"
+    assert component["copyright_holder"] == "TBD"
     assert component["license"] == component["license_text"] == "TBD"
     assert "metadata_only-1.2.3.dist-info/METADATA" in component["notes"][0]
     credits = {"name": "Example TA", "version": "1.0", "disclaimer": "Example disclaimer",
